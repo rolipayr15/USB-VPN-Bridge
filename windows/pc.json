@@ -1,5 +1,8 @@
 {
-  "log": {"level":"debug","disabled":false},
+  "log": {
+    "level": "debug",
+    "disabled": false
+  },
   "inbounds": [
     {
       "type": "tun",
@@ -36,13 +39,10 @@
   "dns": {
     "servers": [
       {
-        "type": "https",
-        "tag": "cloudflare",
-        "server": "1.1.1.1",
-        "tls": {
-          "enabled": true,
-          "server_name": "cloudflare-dns.com"
-        },
+        "type": "tcp",
+        "tag": "android",
+        "server": "192.0.2.53",
+        "server_port": 53,
         "detour": "usb"
       }
     ],

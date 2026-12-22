@@ -4,6 +4,7 @@ with tempfile.TemporaryDirectory() as t:
     subprocess.run(['javac','-d',t,'android/Journal.java','android/Relay.java','tests/Server.java'],check=True)
     p=json.load(open('windows/pc.json'))
     p['inbounds']=[dict(type='direct',listen='127.0.0.1',listen_port=28482,override_address='127.0.0.1',override_port=28483)]
+    p['inbounds'].append(dict(type='direct',listen='127.0.0.1',listen_port=28484,override_address='127.0.0.1',override_port=53))
     p['outbounds'][0].update(server_port=28481,password='12345678')
     config=pathlib.Path(t)/'test.json'
     config.write_text(json.dumps(p))
@@ -23,6 +24,13 @@ with tempfile.TemporaryDirectory() as t:
             assert c.recv(2)==b'\x05\x02'
             c.sendall(b'\x01\x03usb\x03bad')
             assert c.recv(2)==b'\x01\x01'
+        query=bytes.fromhex('1234010000010000000000000662726964676504746573740000010001')
+        with socket.socket(type=socket.SOCK_DGRAM) as dns:
+            dns.settimeout(4)
+            dns.sendto(query,('127.0.0.1',28484))
+            answer=dns.recv(4096)
+            assert answer[:2]==query[:2] and answer[-4:]==socket.inet_aton('127.0.0.1'),answer
+            print('DNS over USB with mock resolver OK')
         for kind in (socket.SOCK_STREAM,socket.SOCK_DGRAM):
             with socket.socket(type=kind) as s, socket.socket(type=kind) as c:
                 s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)

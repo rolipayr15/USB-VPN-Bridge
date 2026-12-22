@@ -45,6 +45,21 @@ public class Bridge extends Service {
             Journal.add("VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
             final Network vpnNet=network;
             relay=new Relay(pin,new Relay.Route(){
+                public byte[] dns(byte[] query) throws java.io.IOException {
+                    java.util.concurrent.CompletableFuture<byte[]> result=new java.util.concurrent.CompletableFuture<>();
+                    CancellationSignal cancel=new CancellationSignal();
+                    DnsResolver.getInstance().rawQuery(vpnNet,query,DnsResolver.FLAG_EMPTY,
+                        Runnable::run,cancel,new DnsResolver.Callback<byte[]>() {
+                            public void onAnswer(byte[] reply,int rcode){result.complete(reply);}
+                            public void onError(DnsResolver.DnsException e){result.completeExceptionally(e);}
+                        });
+                    try {return result.get(18,java.util.concurrent.TimeUnit.SECONDS);}
+                    catch(Exception e) {
+                        cancel.cancel();
+                        if(e instanceof InterruptedException) Thread.currentThread().interrupt();
+                        throw new java.io.IOException("DNS Android "+e,e);
+                    }
+                }
                 public void bind(java.net.Socket s) throws java.io.IOException {vpnNet.bindSocket(s);}
                 public void bind(java.net.DatagramSocket s) throws java.io.IOException {vpnNet.bindSocket(s);}
                 public java.net.InetAddress resolve(String name) throws java.io.IOException {

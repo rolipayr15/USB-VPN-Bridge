@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -21,6 +22,10 @@ import (
 
 //go:embed pc.json
 var config string
+
+//go:embed cloudflare.json
+var cloudflare json.RawMessage
+var phoneDNS *walk.CheckBox
 var root string
 var window *walk.MainWindow
 var state *walk.Label
@@ -77,13 +82,14 @@ func probe(code string) error {
 	}
 	return nil
 }
-func session(ctx context.Context, code string) {
+func session(ctx context.Context, code string, androidDNS bool) {
 	defer window.Synchronize(func() {
 		cancel = nil
 		if closing {
 			window.Close()
 			return
 		}
+		phoneDNS.SetEnabled(true)
 		pin.SetEnabled(true)
 		button.SetEnabled(true)
 		button.SetText("Подключить")
@@ -111,7 +117,25 @@ func session(ctx context.Context, code string) {
 	}
 	report("Телефон авторизован. Запуск TUN…")
 	c := command(ctx, "sing-box.exe", "run", "-c", "stdin")
-	c.Stdin = strings.NewReader(strings.Replace(config, "PIN", code, 1))
+	cfg := config
+	if androidDNS {
+		record("DNS → Android VPN (USB)")
+	} else {
+		record("DNS → Cloudflare DoH (USB)")
+		var settings map[string]any
+		if err := json.Unmarshal([]byte(config), &settings); err != nil {
+			report(err.Error())
+			return
+		}
+		settings["dns"].(map[string]any)["servers"] = []json.RawMessage{cloudflare}
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			report(err.Error())
+			return
+		}
+		cfg = string(raw)
+	}
+	c.Stdin = strings.NewReader(strings.Replace(cfg, "PIN", code, 1))
 	stream := &debugStream{code: code}
 	c.Stderr = stream
 	c.Stdout = stream
@@ -169,7 +193,8 @@ func toggle() {
 	ctx, cancel = context.WithCancel(context.Background())
 	pin.SetEnabled(false)
 	button.SetText("Отключить")
-	go session(ctx, code)
+	phoneDNS.SetEnabled(false)
+	go session(ctx, code, phoneDNS.Checked())
 }
 func main() {
 	exe, _ := os.Executable()
@@ -185,6 +210,7 @@ func main() {
 				LineEdit{AssignTo: &pin, MaxLength: 8, PasswordMode: true, Font: Font{Family: "Consolas", PointSize: 18}},
 				PushButton{AssignTo: &button, Text: "Подключить", MinSize: Size{Width: 165, Height: 40}, OnClicked: toggle},
 			}},
+			CheckBox{AssignTo: &phoneDNS, Checked: true, Text: "DNS через Android VPN (если выключено — Cloudflare DoH через USB)"},
 			Label{AssignTo: &state, Text: "Отключено", TextColor: walk.RGB(13, 99, 104)},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{Text: "HTTPS через USB", OnClicked: testHTTPS},

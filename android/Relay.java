@@ -14,6 +14,7 @@ public final class Relay implements Closeable {
     private final String pin;
     public final AtomicLong up = new AtomicLong(), down = new AtomicLong();
     public interface Route {
+        byte[] dns(byte[] query) throws IOException;
         void bind(Socket s) throws IOException;
         void bind(DatagramSocket s) throws IOException;
         InetAddress resolve(String name) throws IOException;
@@ -89,6 +90,28 @@ public final class Relay implements Closeable {
             udp(s,in,out);
             return;
         }
+        // Reserved TEST-NET marker, handled here without an external connection.
+        if(address.equals("192.0.2.53") && port==53) {
+            out.write(reply);
+            s.setSoTimeout(30000);
+            while(true) {
+                int n;
+                try { n=in.readUnsignedShort(); } catch(EOFException end) {return;}
+                if(n<12 || n>8192) throw new IOException("DNS invalid query size "+n);
+                byte[] query=new byte[n];
+                in.readFully(query);
+                if((query[2]&0xf8)!=0 || query[4]!=0 || query[5]!=1)
+                    throw new IOException("DNS expected one standard query");
+                long start=System.nanoTime();
+                byte[] answer=route.dns(query);
+                if(answer.length<12 || answer.length>65535 || (answer[2]&128)==0)
+                    throw new IOException("DNS invalid reply");
+                answer[0]=query[0]; answer[1]=query[1];
+                out.writeShort(answer.length);
+                out.write(answer);
+                Journal.add("DNS Android rcode="+(answer[3]&15)+" bytes="+answer.length+" time="+(System.nanoTime()-start)/1000000+"ms");
+            }
+        }
         Socket remote = new Socket();
         track(remote);
         try(Socket r = remote) {
@@ -119,6 +142,13 @@ public final class Relay implements Closeable {
             byte[] buf = new byte[32768];
             OutputStream out = to.getOutputStream();
             for(int n;(n=from.read(buf))!=-1;) {
+                if(bytes==0 && n>=5 && label.endsWith("down") && source.getPort()==443) {
+                    String type=buf[0]==22 && buf[1]==3?"TLS handshake":
+                        buf[0]==21 && buf[1]==3?"TLS alert":
+                        buf[0]==72 && buf[1]==84 && buf[2]==84 && buf[3]==80 && buf[4]==47?
+                        "plaintext HTTP on 443":"unknown";
+                    Journal.add(label+" first response: "+type);
+                }
                 out.write(buf,0,n);
                 bytes+=n; count.addAndGet(n);
             }
