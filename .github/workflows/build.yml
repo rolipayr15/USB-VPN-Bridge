@@ -1,0 +1,54 @@
+name: Build USB Bridge
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24.4'
+          cache-dependency-path: windows/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build APK and Windows package
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH:$(go env GOPATH)/bin"
+          bash build-android.sh
+          go install github.com/akavel/rsrc@v0.10.2
+          bash build-windows.sh
+          cd dist
+          sha256sum USB-Bridge.apk USB-Bridge-Windows-x64.zip > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: USB-Bridge
+          path: |
+            dist/USB-Bridge.apk
+            dist/USB-Bridge-Windows-x64.zip
+            dist/SHA256SUMS
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: USB-Bridge
+      - name: Publish first beta once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view v0.1.0-beta.2 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v0.1.0-beta.2 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'USB Bridge 0.1 beta 2' --notes 'Тестовая сборка. Скачайте также [ADB для Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip). Инструкция в README. APK с тестовой подписью, EXE без Authenticode. На реальных устройствах не проверено.' USB-Bridge.apk USB-Bridge-Windows-x64.zip SHA256SUMS
+          fi
