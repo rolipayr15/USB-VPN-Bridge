@@ -1,0 +1,51 @@
+{
+  "log": {"level":"fatal","disabled":false},
+  "inbounds": [
+    {
+      "type": "tun",
+      "address": [
+        "172.29.90.1/30",
+        "fd17:9a1::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true,
+      "stack": "gvisor",
+      "mtu": 1400
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks",
+      "tag": "usb",
+      "server": "127.0.0.1",
+      "server_port": 28480,
+      "username": "usb",
+      "password": "PIN",
+      "udp_over_tcp": true
+    }
+  ],
+  "route": {
+    "final": "usb",
+    "rules": [
+      {
+        "port": 53,
+        "action": "hijack-dns"
+      }
+    ]
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "https",
+        "tag": "cloudflare",
+        "server": "1.1.1.1",
+        "tls": {
+          "enabled": true,
+          "server_name": "cloudflare-dns.com"
+        },
+        "detour": "usb"
+      }
+    ],
+    "strategy": "ipv4_only"
+  }
+}

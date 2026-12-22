@@ -1,0 +1,200 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/lxn/walk"
+	. "github.com/lxn/walk/declarative"
+)
+
+//go:embed pc.json
+var config string
+var root string
+var window *walk.MainWindow
+var state *walk.Label
+var logBox *walk.TextEdit
+var pin *walk.LineEdit
+var button *walk.PushButton
+var cancel context.CancelFunc
+var closing bool
+
+func report(s string) {
+	window.Synchronize(func() {
+		state.SetText(s)
+		logBox.AppendText(time.Now().Format("15:04:05") + "   " + s + "\r\n")
+	})
+}
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, filepath.Join(root, name), args...)
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return c
+}
+func adb(args ...string) (string, error) {
+	ctx, stop := context.WithTimeout(context.Background(), 7*time.Second)
+	defer stop()
+	c := command(ctx, "platform-tools/adb.exe", args...)
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	b, e := c.Output()
+	if e != nil {
+		return "", fmt.Errorf("ADB: %v %s", e, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+func probe(code string) error {
+	c, e := net.DialTimeout("tcp4", "127.0.0.1:28480", 2*time.Second)
+	if e != nil {
+		return e
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	var b [2]byte
+	for i, msg := range []string{"\x05\x01\x02", "\x01\x03usb\x08" + code} {
+		if _, e = c.Write([]byte(msg)); e != nil {
+			return e
+		}
+		if _, e = io.ReadFull(c, b[:]); e != nil {
+			return e
+		}
+		if i == 0 && b != [2]byte{5, 2} {
+			return fmt.Errorf("protocol")
+		}
+		if i == 1 && b != [2]byte{1, 0} {
+			return fmt.Errorf("pin")
+		}
+	}
+	return nil
+}
+func session(ctx context.Context, code string) {
+	defer window.Synchronize(func() {
+		cancel = nil
+		if closing {
+			window.Close()
+			return
+		}
+		pin.SetEnabled(true)
+		button.SetEnabled(true)
+		button.SetText("Подключить")
+	})
+	report("Поиск телефона по USB…")
+	serial, e := adb("-d", "get-serialno")
+	if e != nil || serial == "" || serial == "unknown" {
+		report(fmt.Sprintf("Проверьте USB и разрешение отладки. %v", e))
+		return
+	}
+	forward := func() error {
+		_, err := adb("-s", serial, "forward", "--no-rebind", "tcp:28480", "tcp:28481")
+		return err
+	}
+	if e = forward(); e != nil {
+		report(e.Error())
+		return
+	}
+	defer adb("-s", serial, "forward", "--remove", "tcp:28480")
+	if e = probe(code); e != nil {
+		report("Проверьте код, VPN и запуск службы на телефоне.")
+		return
+	}
+	report("Телефон авторизован. Запуск TUN…")
+	c := command(ctx, "sing-box.exe", "run", "-c", "stdin")
+	c.Stdin = strings.NewReader(strings.Replace(config, "PIN", code, 1))
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	if e = c.Start(); e != nil {
+		report(e.Error())
+		return
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	tick := time.NewTicker(3 * time.Second)
+	defer tick.Stop()
+	status := ""
+	for {
+		select {
+		case err := <-done:
+			if ctx.Err() != nil {
+				report("Отключено")
+			} else {
+				report(fmt.Sprintf("TUN остановлен: %v %s", err, stderr.String()))
+			}
+			return
+		case <-tick.C:
+			if ctx.Err() != nil {
+				continue
+			}
+			next := "USB подключён   •   TUN запущен"
+			if probe(code) != nil {
+				next = "Нет связи. Повторное подключение…"
+				if id, err := adb("-d", "get-serialno"); err == nil && id == serial {
+					if forward() == nil && probe(code) == nil {
+						next = "USB подключён   •   TUN запущен"
+					}
+				}
+			}
+			if next != status {
+				report(next)
+				status = next
+			}
+		}
+	}
+}
+func toggle() {
+	if cancel != nil {
+		button.SetEnabled(false)
+		cancel()
+		return
+	}
+	code := strings.TrimSpace(pin.Text())
+	if !regexp.MustCompile("^[0-9]{8}$").MatchString(code) {
+		report("Введите 8 цифр с телефона.")
+		return
+	}
+	var ctx context.Context
+	ctx, cancel = context.WithCancel(context.Background())
+	pin.SetEnabled(false)
+	button.SetText("Отключить")
+	go session(ctx, code)
+}
+func main() {
+	exe, _ := os.Executable()
+	root = filepath.Dir(exe)
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 560, Height: 470},
+		Font:   Font{Family: "Segoe UI", PointSize: 11},
+		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
+		Children: []Widget{
+			Label{Text: "USB Bridge", Font: Font{Family: "Segoe UI", PointSize: 23, Bold: true}, TextColor: walk.RGB(13, 99, 104)},
+			Label{Text: "ANDROID    →    WINDOWS      /      TCP + UDP", TextColor: walk.RGB(63, 89, 116)},
+			Label{Text: "Запустите службу Android и введите код с экрана телефона."},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				LineEdit{AssignTo: &pin, MaxLength: 8, PasswordMode: true, Font: Font{Family: "Consolas", PointSize: 18}},
+				PushButton{AssignTo: &button, Text: "Подключить", MinSize: Size{Width: 165, Height: 40}, OnClicked: toggle},
+			}},
+			Label{AssignTo: &state, Text: "Отключено", TextColor: walk.RGB(13, 99, 104)},
+			TextEdit{AssignTo: &logBox, ReadOnly: true, VScroll: true},
+			Label{Text: "При закрытии окна обычная маршрутизация ПК восстановится."},
+		}}).Create()
+	if err != nil {
+		walk.MsgBox(nil, "USB Bridge", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	window.Closing().Attach(func(stop *bool, reason walk.CloseReason) {
+		if cancel != nil {
+			*stop = true
+			closing = true
+			cancel()
+		}
+	})
+	window.Run()
+}
