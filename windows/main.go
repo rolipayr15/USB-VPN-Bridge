@@ -95,19 +95,20 @@ func probe(code string, requireDNS bool) error {
 	}
 	return nil
 }
-func session(ctx context.Context, code string, androidDNS bool) {
+func session(ctx context.Context, code string, androidDNS, system bool) {
 	defer window.Synchronize(func() {
 		cancel = nil
 		if closing {
 			window.Close()
 			return
 		}
+		systemStack.SetEnabled(true)
 		phoneDNS.SetEnabled(true)
 		pin.SetEnabled(true)
 		button.SetEnabled(true)
 		button.SetText("Подключить")
 	})
-	report("Beta 5 • Поиск телефона по USB…")
+	report("Beta 6 • Поиск телефона по USB…")
 	serial, e := adb("-d", "get-serialno")
 	if e != nil || serial == "" || serial == "unknown" {
 		report(fmt.Sprintf("Проверьте USB и разрешение отладки. %v", e))
@@ -135,12 +136,18 @@ func session(ctx context.Context, code string, androidDNS bool) {
 	report("Телефон авторизован. Запуск TUN…")
 	c := command(ctx, "sing-box.exe", "run", "-c", "stdin")
 	cfg := config
+	if system {
+		cfg = strings.Replace(cfg, `"gvisor"`, `"system"`, 1)
+		record("TUN stack: system")
+	} else {
+		record("TUN stack: gvisor")
+	}
 	if androidDNS {
 		record("DNS → Android VPN (USB)")
 	} else {
 		record("DNS → Cloudflare DoH (USB)")
 		var settings map[string]any
-		if err := json.Unmarshal([]byte(config), &settings); err != nil {
+		if err := json.Unmarshal([]byte(cfg), &settings); err != nil {
 			report(err.Error())
 			return
 		}
@@ -195,6 +202,18 @@ func session(ctx context.Context, code string, androidDNS bool) {
 		}
 	}
 }
+
+var ctx context.Context
+var systemStack *walk.CheckBox
+var domain *walk.LineEdit
+
+func compareClicked() {
+	if cancel == nil || ctx.Err() != nil {
+		report("Сначала подключите телефон.")
+		return
+	}
+	go comparePaths(ctx, strings.ToLower(strings.TrimSpace(domain.Text())), strings.TrimSpace(pin.Text()), record)
+}
 func toggle() {
 	if cancel != nil {
 		button.SetEnabled(false)
@@ -206,17 +225,18 @@ func toggle() {
 		report("Введите 8 цифр с телефона.")
 		return
 	}
-	var ctx context.Context
+
 	ctx, cancel = context.WithCancel(context.Background())
 	pin.SetEnabled(false)
 	button.SetText("Отключить")
 	phoneDNS.SetEnabled(false)
-	go session(ctx, code, phoneDNS.Checked())
+	systemStack.SetEnabled(false)
+	go session(ctx, code, phoneDNS.Checked(), systemStack.Checked())
 }
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 5", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 780, Height: 650},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 6", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 780, Height: 650},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{
@@ -228,6 +248,11 @@ func main() {
 				PushButton{AssignTo: &button, Text: "Подключить", MinSize: Size{Width: 165, Height: 40}, OnClicked: toggle},
 			}},
 			CheckBox{AssignTo: &phoneDNS, Checked: true, Text: "DNS через Android VPN (если выключено — Cloudflare DoH через USB)"},
+			CheckBox{AssignTo: &systemStack, Text: "Системный стек TCP Windows вместо gVisor (для сравнения)"},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				LineEdit{AssignTo: &domain, Text: "example.com", MaxLength: 253},
+				PushButton{Text: "Сравнить TUN и USB", OnClicked: compareClicked},
+			}},
 			Label{AssignTo: &state, Text: "Отключено", TextColor: walk.RGB(13, 99, 104)},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{Text: "HTTPS через USB", OnClicked: testHTTPS},
