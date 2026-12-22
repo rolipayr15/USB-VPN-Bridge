@@ -58,7 +58,10 @@ func adb(args ...string) (string, error) {
 	}
 	return strings.TrimSpace(string(b)), nil
 }
-func probe(code string) error {
+
+var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 5 или снимите галочку DNS через Android.")
+
+func probe(code string, requireDNS bool) error {
 	c, e := net.DialTimeout("tcp4", "127.0.0.1:28480", 2*time.Second)
 	if e != nil {
 		return e
@@ -80,6 +83,16 @@ func probe(code string) error {
 			return fmt.Errorf("pin")
 		}
 	}
+	if requireDNS {
+		if _, e = c.Write([]byte{0x55}); e != nil {
+			return errDNSCapability
+		}
+		var reply [8]byte
+		if _, e = io.ReadFull(c, reply[:]); e != nil || string(reply[:]) != "USB-DNS1" {
+			return errDNSCapability
+		}
+		record("Android подтвердил USB-DNS1")
+	}
 	return nil
 }
 func session(ctx context.Context, code string, androidDNS bool) {
@@ -94,7 +107,7 @@ func session(ctx context.Context, code string, androidDNS bool) {
 		button.SetEnabled(true)
 		button.SetText("Подключить")
 	})
-	report("Поиск телефона по USB…")
+	report("Beta 5 • Поиск телефона по USB…")
 	serial, e := adb("-d", "get-serialno")
 	if e != nil || serial == "" || serial == "unknown" {
 		report(fmt.Sprintf("Проверьте USB и разрешение отладки. %v", e))
@@ -110,7 +123,11 @@ func session(ctx context.Context, code string, androidDNS bool) {
 	}
 	record("ADB USB 127.0.0.1:28480 → Android 127.0.0.1:28481")
 	defer adb("-s", serial, "forward", "--remove", "tcp:28480")
-	if e = probe(code); e != nil {
+	if e = probe(code, androidDNS); e != nil {
+		if e == errDNSCapability {
+			report(e.Error())
+			return
+		}
 		record("SOCKS: " + e.Error())
 		report("Проверьте код, VPN и запуск службы на телефоне.")
 		return
@@ -162,11 +179,11 @@ func session(ctx context.Context, code string, androidDNS bool) {
 				continue
 			}
 			next := "USB подключён   •   TUN запущен"
-			if e := probe(code); e != nil {
+			if e := probe(code, false); e != nil {
 				record("SOCKS heartbeat: " + e.Error())
 				next = "Нет связи. Повторное подключение…"
 				if id, err := adb("-d", "get-serialno"); err == nil && id == serial {
-					if forward() == nil && probe(code) == nil {
+					if forward() == nil && probe(code, false) == nil {
 						next = "USB подключён   •   TUN запущен"
 					}
 				}
@@ -199,7 +216,7 @@ func toggle() {
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 780, Height: 650},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 5", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 780, Height: 650},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{

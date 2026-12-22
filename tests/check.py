@@ -24,6 +24,10 @@ with tempfile.TemporaryDirectory() as t:
             assert c.recv(2)==b'\x05\x02'
             c.sendall(b'\x01\x03usb\x03bad')
             assert c.recv(2)==b'\x01\x01'
+        with socket.create_connection(('127.0.0.1',28481),3) as c:
+            c.sendall(b'\x05\x01\x02\x01\x03usb\x0812345678\x55')
+            assert c.makefile('rb').read(12)==b'\x05\x02\x01\x00USB-DNS1'
+            print('Authenticated DNS capability OK')
         query=bytes.fromhex('1234010000010000000000000662726964676504746573740000010001')
         with socket.socket(type=socket.SOCK_DGRAM) as dns:
             dns.settimeout(4)

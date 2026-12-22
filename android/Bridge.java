@@ -42,7 +42,7 @@ public class Bridge extends Service {
             if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
                 throw new IllegalStateException("Нет VPN");
             LinkProperties props=cm.getLinkProperties(network);
-            Journal.add("VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
+            Journal.add("Beta 5 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
             final Network vpnNet=network;
             relay=new Relay(pin,new Relay.Route(){
                 public byte[] dns(byte[] query) throws java.io.IOException {
@@ -53,7 +53,7 @@ public class Bridge extends Service {
                             public void onAnswer(byte[] reply,int rcode){result.complete(reply);}
                             public void onError(DnsResolver.DnsException e){result.completeExceptionally(e);}
                         });
-                    try {return result.get(18,java.util.concurrent.TimeUnit.SECONDS);}
+                    try {return result.get(8,java.util.concurrent.TimeUnit.SECONDS);}
                     catch(Exception e) {
                         cancel.cancel();
                         if(e instanceof InterruptedException) Thread.currentThread().interrupt();

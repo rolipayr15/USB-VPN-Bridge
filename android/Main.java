@@ -30,7 +30,7 @@ public class Main extends Activity {
         box.setPadding(dp(26),dp(68),dp(26),dp(60));
         scroll.addView(box); setContentView(scroll);
         line("USB   /   ANDROID    →    WINDOWS",13,0xff65e3cf);
-        line("USB Bridge",36,0xffffffff);
+        line("USB Bridge • Beta 5",27,0xffffffff);
         state=line("",18,0xff65e3cf);
         line("КОД ДЛЯ КОМПЬЮТЕРА",13,0xffafc0da);
         code=line("",38,0xffffffff);

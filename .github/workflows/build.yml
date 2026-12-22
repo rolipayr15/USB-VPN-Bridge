@@ -52,6 +52,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view v0.1.0-beta.4 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create v0.1.0-beta.4 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'USB Bridge 0.1 beta 4' --notes 'DNS через активную VPN-сеть Android по умолчанию. Обновите оба приложения. Перед установкой удалите старый APK из-за смены тестового ключа. Скачайте также [ADB для Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip). Инструкция в README. APK с тестовой подписью, EXE без Authenticode. На реальных устройствах не проверено.' USB-Bridge.apk USB-Bridge-Windows-x64.zip SHA256SUMS
+          if ! gh release view v0.1.0-beta.5 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v0.1.0-beta.5 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'USB Bridge 0.1 beta 5' --notes 'Проверка совместимости DNS до запуска TUN. Обновите оба приложения. Перед установкой удалите старый APK из-за смены тестового ключа. Скачайте также [ADB для Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip). Инструкция в README. APK с тестовой подписью, EXE без Authenticode. На реальных устройствах не проверено.' USB-Bridge.apk USB-Bridge-Windows-x64.zip SHA256SUMS
           fi
