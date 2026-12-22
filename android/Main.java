@@ -10,7 +10,7 @@ import java.util.Locale;
 
 public class Main extends Activity {
     LinearLayout box;
-    TextView state,code,stats,hint;
+    TextView state,code,stats,hint,logs;
     Button toggle;
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView line(String text,int size,int color){
@@ -43,6 +43,41 @@ public class Main extends Activity {
         toggle.setAllCaps(false); toggle.setTextSize(18);
         box.addView(toggle,-1,dp(56));
         hint=line("",16,0xffafc0da);
+        Button test=new Button(this);
+        test.setText("Проверить HTTPS • 2ip.ru");
+        box.addView(test);
+        test.setOnClickListener(v->{
+            test.setEnabled(false);
+            new Thread(()->{
+                javax.net.ssl.HttpsURLConnection c=null;
+                try {
+                    android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+                    android.net.Network n=cm.getActiveNetwork();
+                    android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(n);
+                    if(caps==null || !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))
+                        throw new IllegalStateException("Нет VPN");
+                    Journal.add("TEST 2ip.ru VPN="+n+" DNS="+java.util.Arrays.toString(n.getAllByName("2ip.ru")));
+                    c=(javax.net.ssl.HttpsURLConnection)n.openConnection(new java.net.URL("https://2ip.ru/"));
+                    c.setConnectTimeout(10000); c.setReadTimeout(10000);
+                    c.setInstanceFollowRedirects(false);
+                    Journal.add("TEST 2ip.ru HTTP "+c.getResponseCode()+" "+c.getCipherSuite());
+                } catch(Exception e){Journal.add("TEST 2ip.ru "+e);}
+                finally {if(c!=null)c.disconnect(); runOnUiThread(()->test.setEnabled(true));}
+            }).start();
+        });
+        Button copy=new Button(this);
+        copy.setText("Копировать журнал (IP и домены)");
+        box.addView(copy);
+        copy.setOnClickListener(v->{
+            getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                android.content.ClipData.newPlainText("USB Bridge",Journal.read(1500)));
+            Toast.makeText(this,"Журнал скопирован",Toast.LENGTH_SHORT).show();
+        });
+        Button clear=new Button(this);
+        clear.setText("Очистить журнал");
+        box.addView(clear);
+        clear.setOnClickListener(v->Journal.clear());
+        logs=line("",12,0xffafc0da);
         toggle.setOnClickListener(v->{
             Intent i=new Intent(this,Bridge.class);
             if(Bridge.relay==null) startForegroundService(i); else stopService(i);
@@ -62,6 +97,7 @@ public class Main extends Activity {
             hint.setText((Bridge.error.isEmpty()?"":Bridge.error+"\n")+(r!=null?
                 "Подключите USB, подтвердите отладку и введите код в USB Bridge на ПК. Приложение можно свернуть.":
                 "Включите VPN и блокировку соединений без VPN. Разрешите приложению доступ к сети."));
+            logs.setText(Journal.read(20));
             box.postDelayed(this,800);
         }
     };

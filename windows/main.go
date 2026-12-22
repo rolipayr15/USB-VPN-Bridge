@@ -33,7 +33,7 @@ var closing bool
 func report(s string) {
 	window.Synchronize(func() {
 		state.SetText(s)
-		logBox.AppendText(time.Now().Format("15:04:05") + "   " + s + "\r\n")
+		record(s)
 	})
 }
 func command(ctx context.Context, name string, args ...string) *exec.Cmd {
@@ -102,16 +102,19 @@ func session(ctx context.Context, code string) {
 		report(e.Error())
 		return
 	}
+	record("ADB USB 127.0.0.1:28480 → Android 127.0.0.1:28481")
 	defer adb("-s", serial, "forward", "--remove", "tcp:28480")
 	if e = probe(code); e != nil {
+		record("SOCKS: " + e.Error())
 		report("Проверьте код, VPN и запуск службы на телефоне.")
 		return
 	}
 	report("Телефон авторизован. Запуск TUN…")
 	c := command(ctx, "sing-box.exe", "run", "-c", "stdin")
 	c.Stdin = strings.NewReader(strings.Replace(config, "PIN", code, 1))
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
+	stream := &debugStream{code: code}
+	c.Stderr = stream
+	c.Stdout = stream
 	if e = c.Start(); e != nil {
 		report(e.Error())
 		return
@@ -127,7 +130,7 @@ func session(ctx context.Context, code string) {
 			if ctx.Err() != nil {
 				report("Отключено")
 			} else {
-				report(fmt.Sprintf("TUN остановлен: %v %s", err, stderr.String()))
+				report(fmt.Sprintf("TUN остановлен: %v", err))
 			}
 			return
 		case <-tick.C:
@@ -135,7 +138,8 @@ func session(ctx context.Context, code string) {
 				continue
 			}
 			next := "USB подключён   •   TUN запущен"
-			if probe(code) != nil {
+			if e := probe(code); e != nil {
+				record("SOCKS heartbeat: " + e.Error())
 				next = "Нет связи. Повторное подключение…"
 				if id, err := adb("-d", "get-serialno"); err == nil && id == serial {
 					if forward() == nil && probe(code) == nil {
@@ -170,7 +174,7 @@ func toggle() {
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 560, Height: 470},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 780, Height: 650},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{
@@ -182,6 +186,11 @@ func main() {
 				PushButton{AssignTo: &button, Text: "Подключить", MinSize: Size{Width: 165, Height: 40}, OnClicked: toggle},
 			}},
 			Label{AssignTo: &state, Text: "Отключено", TextColor: walk.RGB(13, 99, 104)},
+			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
+				PushButton{Text: "HTTPS через USB", OnClicked: testHTTPS},
+				PushButton{Text: "Копировать лог", OnClicked: copyJournal},
+				PushButton{Text: "Очистить", OnClicked: clearJournal},
+			}},
 			TextEdit{AssignTo: &logBox, ReadOnly: true, VScroll: true},
 			Label{Text: "При закрытии окна обычная маршрутизация ПК восстановится."},
 		}}).Create()
@@ -196,5 +205,10 @@ func main() {
 			cancel()
 		}
 	})
+	go func() {
+		for range time.Tick(500 * time.Millisecond) {
+			window.Synchronize(refresh)
+		}
+	}()
 	window.Run()
 }

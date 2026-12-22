@@ -1,5 +1,5 @@
 {
-  "log": {"level":"fatal","disabled":false},
+  "log": {"level":"debug","disabled":false},
   "inbounds": [
     {
       "type": "tun",

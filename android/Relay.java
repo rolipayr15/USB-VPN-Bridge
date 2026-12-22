@@ -13,7 +13,14 @@ public final class Relay implements Closeable {
     private final Semaphore slots = new Semaphore(160);
     private final String pin;
     public final AtomicLong up = new AtomicLong(), down = new AtomicLong();
-    public Relay(String pin) throws IOException {
+    public interface Route {
+        void bind(Socket s) throws IOException;
+        void bind(DatagramSocket s) throws IOException;
+        InetAddress resolve(String name) throws IOException;
+    }
+    private final Route route;
+    public Relay(String pin, Route route) throws IOException {
+        this.route=route;
         this.pin = pin;
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress("127.0.0.1",28481));
@@ -27,11 +34,11 @@ public final class Relay implements Closeable {
         try {
             while (true) {
                 Socket s = server.accept();
-                if (!slots.tryAcquire()) { s.close(); continue; }
+                if (!slots.tryAcquire()) { Journal.add("LIMIT 160"); s.close(); continue; }
                 track(s);
                 new Thread(() -> {
                     try (Socket client = s) { handle(client); }
-                    catch (IOException | RuntimeException ignored) {}
+                    catch (IOException | RuntimeException e) { Journal.add("#"+s.getPort()+" SOCKS "+e); }
                     finally { open.remove(s); slots.release(); }
                 }).start();
             }
@@ -68,10 +75,12 @@ public final class Relay implements Closeable {
         if(!auth) { out.writeShort(0x05ff); return; }
         out.writeShort(0x0502);
         if(in.read()!=1 || !"usb".equals(field(in)) || !pin.equals(field(in))) {
-            out.writeShort(0x0101); return;
+            Journal.add("SOCKS auth failed"); out.writeShort(0x0101); return;
         }
         out.writeShort(0x0100);
-        if(in.read()!=5 || in.read()!=1 || in.read()!=0) return;
+        int version=in.read();
+        if(version==-1) return; // Windows heartbeat
+        if(version!=5 || in.read()!=1 || in.read()!=0) return;
         String address = host(in,false);
         int port = in.readUnsignedShort();
         byte[] reply = {5,0,0,1,0,0,0,0,0,0};
@@ -83,30 +92,41 @@ public final class Relay implements Closeable {
         Socket remote = new Socket();
         track(remote);
         try(Socket r = remote) {
-            try { r.connect(new InetSocketAddress(address,port),12000); }
-            catch(IOException e) { reply[1]=5; out.write(reply); return; }
+            String id="#"+s.getPort()+" TCP ";
+            long start=System.nanoTime();
+            Journal.add(id+address+":"+port);
+            try {
+                route.bind(r);
+                InetAddress ip=route.resolve(address);
+                Journal.add(id+"resolved "+ip.getHostAddress());
+                r.connect(new InetSocketAddress(ip,port),12000);
+                Journal.add(id+"connected "+(System.nanoTime()-start)/1000000+"ms local="+r.getLocalAddress());
+            }
+            catch(IOException e) { Journal.add(id+e); reply[1]=5; out.write(reply); return; }
             out.write(reply);
             s.setSoTimeout(0);
             r.setTcpNoDelay(true);
             InputStream response = r.getInputStream();
-            Thread reader = new Thread(() -> copy(response,s,down,r));
+            Thread reader = new Thread(() -> copy(response,s,down,r,id+"down"));
             reader.start();
-            copy(in,r,up,s);
+            copy(in,r,up,s,id+"up");
             try { reader.join(); } catch(InterruptedException e) { Thread.currentThread().interrupt(); }
         } finally { open.remove(remote); }
     }
-    private static void copy(InputStream from, Socket to, AtomicLong count, Socket source) {
+    private static void copy(InputStream from, Socket to, AtomicLong count, Socket source,String label) {
+        long bytes=0;
         try {
             byte[] buf = new byte[32768];
             OutputStream out = to.getOutputStream();
             for(int n;(n=from.read(buf))!=-1;) {
                 out.write(buf,0,n);
-                count.addAndGet(n);
+                bytes+=n; count.addAndGet(n);
             }
             to.shutdownOutput();
         } catch(IOException e) {
+            Journal.add(label+" "+e);
             try { to.close(); source.close(); } catch(IOException ignored) {}
-        }
+        } finally { Journal.add(label+" bytes="+bytes); }
     }
     // UoT v2 uses SOCKS addresses in the header and its own address codes per packet.
     private void udp(Socket s, DataInputStream in, DataOutputStream out) throws IOException {
@@ -117,13 +137,17 @@ public final class Relay implements Closeable {
         DatagramSocket socket = new DatagramSocket();
         track(socket);
         try(DatagramSocket d = socket) {
-            if(fixed) d.connect(new InetSocketAddress(dest,port));
+            String id="#"+s.getPort()+" UDP ";
+            Journal.add(id+dest+":"+port+" fixed="+fixed);
+            route.bind(d);
+            if(fixed) d.connect(new InetSocketAddress(route.resolve(dest),port));
             new Thread(() -> {
                 byte[] b = new byte[65535];
                 try {
                     while(true) {
                         DatagramPacket p = new DatagramPacket(b,b.length);
                         d.receive(p);
+                        Journal.add(id+"down "+p.getSocketAddress()+" bytes="+p.getLength());
                         if(!fixed) {
                             byte[] ip = p.getAddress().getAddress();
                             out.writeByte(ip.length==4?0:1);
@@ -134,16 +158,17 @@ public final class Relay implements Closeable {
                         out.write(b,0,p.getLength());
                         down.addAndGet(p.getLength());
                     }
-                } catch(IOException e) { try { s.close(); } catch(IOException ignored) {} }
+                } catch(IOException e) { if(!d.isClosed()) Journal.add(id+e); try { s.close(); } catch(IOException ignored) {} }
             }).start();
             byte[] b = new byte[65535];
             while(true) {
-                InetSocketAddress target = fixed ? null : new InetSocketAddress(host(in,true),in.readUnsignedShort());
+                InetSocketAddress target = fixed ? null : new InetSocketAddress(route.resolve(host(in,true)),in.readUnsignedShort());
                 int n = in.readUnsignedShort();
                 in.readFully(b,0,n);
                 DatagramPacket p = new DatagramPacket(b,n);
                 if(!fixed) p.setSocketAddress(target);
                 d.send(p);
+                Journal.add(id+"up "+p.getSocketAddress()+" bytes="+n);
                 up.addAndGet(n);
             }
         } finally { open.remove(socket); }

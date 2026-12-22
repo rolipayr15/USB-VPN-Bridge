@@ -16,10 +16,11 @@ public class Bridge extends Service {
         NetworkCapabilities caps=cm.getNetworkCapabilities(cm.getActiveNetwork());
         return caps!=null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN);
     }
+    private Network network;
     private void check() {
-        if(relay==null || !relay.running() || !vpn(this)) {
+        if(relay==null || !relay.running() || !vpn(this) || !network.equals(getSystemService(ConnectivityManager.class).getActiveNetwork())) {
             error="Служба остановлена. Проверьте VPN.";
-            stopSelf();
+            Journal.add(error); stopSelf();
         } else timer.postDelayed(this::check,1000);
     }
     public int onStartCommand(Intent intent,int flags,int id) {
@@ -35,16 +36,34 @@ public class Bridge extends Service {
         try {
             if(!vpn(this)) throw new IllegalStateException("Нет VPN");
             pin=String.format(Locale.US,"%08d",new SecureRandom().nextInt(100000000));
-            relay=new Relay(pin);
+            ConnectivityManager cm=getSystemService(ConnectivityManager.class);
+            network=cm.getActiveNetwork();
+            NetworkCapabilities caps=cm.getNetworkCapabilities(network);
+            if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+                throw new IllegalStateException("Нет VPN");
+            LinkProperties props=cm.getLinkProperties(network);
+            Journal.add("VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
+            final Network vpnNet=network;
+            relay=new Relay(pin,new Relay.Route(){
+                public void bind(java.net.Socket s) throws java.io.IOException {vpnNet.bindSocket(s);}
+                public void bind(java.net.DatagramSocket s) throws java.io.IOException {vpnNet.bindSocket(s);}
+                public java.net.InetAddress resolve(String name) throws java.io.IOException {
+                    if(android.net.InetAddresses.isNumericAddress(name)) return android.net.InetAddresses.parseNumericAddress(name);
+                    java.net.InetAddress[] ips=vpnNet.getAllByName(name);
+                    for(java.net.InetAddress ip:ips) if(ip instanceof java.net.Inet4Address) return ip;
+                    return ips[0];
+                }
+            });
+            Journal.add("Listening 127.0.0.1:28481");
             error="";
             check();
-        } catch(Exception e) { error=e.toString(); stopSelf(); }
+        } catch(Exception e) { error=e.toString(); Journal.add(error); stopSelf(); }
         return START_NOT_STICKY;
     }
     public void onDestroy() {
         timer.removeCallbacksAndMessages(null);
         if(relay!=null) relay.close();
-        relay=null;
+        Journal.add("Service stopped"); relay=null;
         pin="";
         super.onDestroy();
     }

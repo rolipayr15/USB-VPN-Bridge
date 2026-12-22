@@ -48,10 +48,10 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: USB-Bridge
-      - name: Publish first beta once
+      - name: Publish diagnostic beta once
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view v0.1.0-beta.2 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create v0.1.0-beta.2 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'USB Bridge 0.1 beta 2' --notes 'Тестовая сборка. Скачайте также [ADB для Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip). Инструкция в README. APK с тестовой подписью, EXE без Authenticode. На реальных устройствах не проверено.' USB-Bridge.apk USB-Bridge-Windows-x64.zip SHA256SUMS
+          if ! gh release view v0.1.0-beta.3 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create v0.1.0-beta.3 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'USB Bridge 0.1 beta 3' --notes 'Журналы и проверка HTTPS на Android и Windows. Перед установкой удалите старый APK из-за смены тестового ключа. Скачайте также [ADB для Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip). Инструкция в README. APK с тестовой подписью, EXE без Authenticode. На реальных устройствах не проверено.' USB-Bridge.apk USB-Bridge-Windows-x64.zip SHA256SUMS
           fi
