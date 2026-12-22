@@ -3,7 +3,7 @@ set -eu
 mkdir -p dist
 (
   cd windows
-  rsrc -arch amd64 -manifest app.manifest -o gui.syso
+  rsrc -arch amd64 -manifest app.manifest -o gui_amd64.syso
   GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-H windowsgui -s -w" -o ../dist/USB-Bridge.exe .
 )
 archive=${SB_ZIP:-dist/sing-box.zip}

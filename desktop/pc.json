@@ -1,0 +1,51 @@
+{
+  "log": {
+    "level": "warn",
+    "disabled": false
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "address": [
+        "172.29.90.1/30",
+        "fd17:9a1::1/126"
+      ],
+      "auto_route": true,
+      "strict_route": true,
+      "stack": "system",
+      "mtu": 1280
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks",
+      "tag": "usb",
+      "server": "127.0.0.1",
+      "server_port": 28480,
+      "username": "usb",
+      "password": "PIN",
+      "udp_over_tcp": true
+    }
+  ],
+  "route": {
+    "final": "usb",
+    "rules": [
+      {
+        "port": 53,
+        "action": "hijack-dns"
+      }
+    ]
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "tcp",
+        "tag": "android",
+        "server": "192.0.2.53",
+        "server_port": 53,
+        "detour": "usb"
+      }
+    ],
+    "strategy": "ipv4_only"
+  }
+}
