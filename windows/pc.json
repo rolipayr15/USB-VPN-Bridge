@@ -1,6 +1,6 @@
 {
   "log": {
-    "level": "debug",
+    "level": "warn",
     "disabled": false
   },
   "inbounds": [
@@ -12,7 +12,7 @@
       ],
       "auto_route": true,
       "strict_route": true,
-      "stack": "gvisor",
+      "stack": "system",
       "mtu": 1400
     }
   ],

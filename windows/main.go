@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -20,11 +18,6 @@ import (
 	. "github.com/lxn/walk/declarative"
 )
 
-//go:embed pc.json
-var config string
-
-//go:embed cloudflare.json
-var cloudflare json.RawMessage
 var phoneDNS *walk.CheckBox
 var root string
 var window *walk.MainWindow
@@ -59,7 +52,7 @@ func adb(args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 5 или снимите галочку DNS через Android.")
+var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 7 или снимите галочку DNS через Android.")
 
 func probe(code string, requireDNS bool) error {
 	c, e := net.DialTimeout("tcp4", "127.0.0.1:28480", 2*time.Second)
@@ -95,23 +88,28 @@ func probe(code string, requireDNS bool) error {
 	}
 	return nil
 }
-func session(ctx context.Context, code string, androidDNS, system bool) {
+func session(ctx context.Context, code, wifi string, androidDNS, system bool) {
 	defer window.Synchronize(func() {
 		cancel = nil
 		if closing {
 			window.Close()
 			return
 		}
+		transportControls.SetEnabled(true)
 		systemStack.SetEnabled(true)
 		phoneDNS.SetEnabled(true)
 		pin.SetEnabled(true)
 		button.SetEnabled(true)
 		button.SetText("Подключить")
 	})
-	report("Beta 6 • Поиск телефона по USB…")
-	serial, e := adb("-d", "get-serialno")
-	if e != nil || serial == "" || serial == "unknown" {
-		report(fmt.Sprintf("Проверьте USB и разрешение отладки. %v", e))
+	mode := "USB"
+	if wifi != "" {
+		mode = "Wi-Fi"
+	}
+	report("Подключение по " + mode + "…")
+	serial, e := selectDevice(adb, wifi)
+	if e != nil {
+		report(e.Error())
 		return
 	}
 	forward := func() error {
@@ -122,7 +120,7 @@ func session(ctx context.Context, code string, androidDNS, system bool) {
 		report(e.Error())
 		return
 	}
-	record("ADB USB 127.0.0.1:28480 → Android 127.0.0.1:28481")
+	record("ADB " + mode + " 127.0.0.1:28480 → Android 127.0.0.1:28481")
 	defer adb("-s", serial, "forward", "--remove", "tcp:28480")
 	if e = probe(code, androidDNS); e != nil {
 		if e == errDNSCapability {
@@ -135,31 +133,12 @@ func session(ctx context.Context, code string, androidDNS, system bool) {
 	}
 	report("Телефон авторизован. Запуск TUN…")
 	c := command(ctx, "sing-box.exe", "run", "-c", "stdin")
-	cfg := config
-	if system {
-		cfg = strings.Replace(cfg, `"gvisor"`, `"system"`, 1)
-		record("TUN stack: system")
-	} else {
-		record("TUN stack: gvisor")
+	cfg, e := makeConfig(code, wifi, androidDNS, system)
+	if e != nil {
+		report(e.Error())
+		return
 	}
-	if androidDNS {
-		record("DNS → Android VPN (USB)")
-	} else {
-		record("DNS → Cloudflare DoH (USB)")
-		var settings map[string]any
-		if err := json.Unmarshal([]byte(cfg), &settings); err != nil {
-			report(err.Error())
-			return
-		}
-		settings["dns"].(map[string]any)["servers"] = []json.RawMessage{cloudflare}
-		raw, err := json.Marshal(settings)
-		if err != nil {
-			report(err.Error())
-			return
-		}
-		cfg = string(raw)
-	}
-	c.Stdin = strings.NewReader(strings.Replace(cfg, "PIN", code, 1))
+	c.Stdin = strings.NewReader(cfg)
 	stream := &debugStream{code: code}
 	c.Stderr = stream
 	c.Stdout = stream
@@ -185,13 +164,13 @@ func session(ctx context.Context, code string, androidDNS, system bool) {
 			if ctx.Err() != nil {
 				continue
 			}
-			next := "USB подключён   •   TUN запущен"
+			next := mode + " подключён   •   TUN запущен"
 			if e := probe(code, false); e != nil {
 				record("SOCKS heartbeat: " + e.Error())
 				next = "Нет связи. Повторное подключение…"
-				if id, err := adb("-d", "get-serialno"); err == nil && id == serial {
-					if forward() == nil && probe(code, false) == nil {
-						next = "USB подключён   •   TUN запущен"
+				if id, err := selectDevice(adb, wifi); err == nil && id == serial {
+					if probe(code, false) == nil || (forward() == nil && probe(code, androidDNS) == nil) {
+						next = mode + " подключён   •   TUN запущен"
 					}
 				}
 			}
@@ -203,17 +182,8 @@ func session(ctx context.Context, code string, androidDNS, system bool) {
 	}
 }
 
-var ctx context.Context
 var systemStack *walk.CheckBox
-var domain *walk.LineEdit
 
-func compareClicked() {
-	if cancel == nil || ctx.Err() != nil {
-		report("Сначала подключите телефон.")
-		return
-	}
-	go comparePaths(ctx, strings.ToLower(strings.TrimSpace(domain.Text())), strings.TrimSpace(pin.Text()), record)
-}
 func toggle() {
 	if cancel != nil {
 		button.SetEnabled(false)
@@ -226,47 +196,74 @@ func toggle() {
 		return
 	}
 
+	wifi := ""
+	if wireless.Checked() {
+		var err error
+		wifi, err = endpoint(connectAddr.Text())
+		if err != nil {
+			report(err.Error())
+			return
+		}
+	}
+	transportControls.SetEnabled(false)
+	var ctx context.Context
 	ctx, cancel = context.WithCancel(context.Background())
 	pin.SetEnabled(false)
 	button.SetText("Отключить")
 	phoneDNS.SetEnabled(false)
 	systemStack.SetEnabled(false)
-	go session(ctx, code, phoneDNS.Checked(), systemStack.Checked())
+	go session(ctx, code, wifi, phoneDNS.Checked(), systemStack.Checked())
 }
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 6", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 780, Height: 650},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 7", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{
 			Label{Text: "USB Bridge", Font: Font{Family: "Segoe UI", PointSize: 23, Bold: true}, TextColor: walk.RGB(13, 99, 104)},
-			Label{Text: "ANDROID    →    WINDOWS      /      TCP + UDP", TextColor: walk.RGB(63, 89, 116)},
+			Composite{AssignTo: &transportControls, Layout: VBox{MarginsZero: true}, Children: []Widget{
+				CheckBox{AssignTo: &wireless, Name: "wireless", Text: "Подключиться по Wi-Fi вместо USB"},
+				Composite{Visible: Bind("wireless.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
+					CheckBox{Name: "pairing", Text: "Первое подключение — сопряжение ADB"},
+					Composite{Visible: Bind("pairing.Checked"), Layout: HBox{MarginsZero: true}, Children: []Widget{
+						LineEdit{AssignTo: &pairAddr, CueBanner: "IP:порт сопряжения"},
+						LineEdit{AssignTo: &pairCode, MaxLength: 6, PasswordMode: true, CueBanner: "6 цифр ADB"},
+						PushButton{Text: "Сопрячь", OnClicked: pairPhone},
+					}},
+					Label{Text: "IP и порт на главном экране беспроводной отладки"},
+					LineEdit{AssignTo: &connectAddr, CueBanner: "IP:порт подключения"},
+				}},
+			}},
 			Label{Text: "Запустите службу Android и введите код с экрана телефона."},
 			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
 				LineEdit{AssignTo: &pin, MaxLength: 8, PasswordMode: true, Font: Font{Family: "Consolas", PointSize: 18}},
 				PushButton{AssignTo: &button, Text: "Подключить", MinSize: Size{Width: 165, Height: 40}, OnClicked: toggle},
 			}},
-			CheckBox{AssignTo: &phoneDNS, Checked: true, Text: "DNS через Android VPN (если выключено — Cloudflare DoH через USB)"},
-			CheckBox{AssignTo: &systemStack, Text: "Системный стек TCP Windows вместо gVisor (для сравнения)"},
-			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-				LineEdit{AssignTo: &domain, Text: "example.com", MaxLength: 253},
-				PushButton{Text: "Сравнить TUN и USB", OnClicked: compareClicked},
+			CheckBox{Name: "options", Text: "Настройки"},
+			Composite{Visible: Bind("options.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
+				CheckBox{AssignTo: &phoneDNS, Checked: true, Text: "DNS через VPN Android (иначе Cloudflare DoH)"},
+				CheckBox{AssignTo: &systemStack, Checked: true, Text: "Системный стек TCP Windows (иначе gVisor)"},
 			}},
 			Label{AssignTo: &state, Text: "Отключено", TextColor: walk.RGB(13, 99, 104)},
-			Composite{Layout: HBox{MarginsZero: true}, Children: []Widget{
-				PushButton{Text: "HTTPS через USB", OnClicked: testHTTPS},
+			CheckBox{Name: "journal", Text: "Журнал"},
+			Composite{Visible: Bind("journal.Checked"), Layout: HBox{MarginsZero: true}, Children: []Widget{
 				PushButton{Text: "Копировать лог", OnClicked: copyJournal},
 				PushButton{Text: "Очистить", OnClicked: clearJournal},
 			}},
-			TextEdit{AssignTo: &logBox, ReadOnly: true, VScroll: true},
-			Label{Text: "При закрытии окна обычная маршрутизация ПК восстановится."},
+			TextEdit{Visible: Bind("journal.Checked"), AssignTo: &logBox, ReadOnly: true, VScroll: true},
+			VSpacer{},
 		}}).Create()
 	if err != nil {
 		walk.MsgBox(nil, "USB Bridge", err.Error(), walk.MsgBoxIconError)
 		return
 	}
 	window.Closing().Attach(func(stop *bool, reason walk.CloseReason) {
+		if pairingNow {
+			*stop = true
+			closing = true
+			return
+		}
 		if cancel != nil {
 			*stop = true
 			closing = true
@@ -279,4 +276,49 @@ func main() {
 		}
 	}()
 	window.Run()
+}
+
+var wireless *walk.CheckBox
+var transportControls *walk.Composite
+var pairAddr, pairCode, connectAddr *walk.LineEdit
+
+var pairingNow bool
+
+func pairPhone() {
+	addr, e := endpoint(pairAddr.Text())
+	if e != nil {
+		report(e.Error())
+		return
+	}
+	code := strings.TrimSpace(pairCode.Text())
+	if !regexp.MustCompile("^[0-9]{6}$").MatchString(code) {
+		report("Введите 6 цифр из окна сопряжения Android.")
+		return
+	}
+	pairCode.SetText("")
+	pairingNow = true
+	button.SetEnabled(false)
+	transportControls.SetEnabled(false)
+	report("Сопряжение ADB…")
+	go func() {
+		timeout, stop := context.WithTimeout(context.Background(), 25*time.Second)
+		defer stop()
+		c := command(timeout, "platform-tools/adb.exe", "pair", addr)
+		c.Stdin = strings.NewReader(code + "\n")
+		result, err := c.CombinedOutput()
+		msg := "Сопряжение не удалось. Проверьте адрес, код и версию ADB."
+		if err == nil && strings.Contains(string(result), "Successfully paired") {
+			msg = "Сопряжено. Введите порт подключения с главного экрана отладки."
+		}
+		report(msg)
+		window.Synchronize(func() {
+			pairingNow = false
+			if closing {
+				window.Close()
+				return
+			}
+			transportControls.SetEnabled(true)
+			button.SetEnabled(true)
+		})
+	}()
 }

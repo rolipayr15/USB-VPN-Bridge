@@ -23,7 +23,7 @@ curl --fail --retry 4 -LsS "https://github.com/SagerNet/sing-box/releases/downlo
 pkg="$dir/pkg"
 cp /usr/share/common-licenses/GPL-3 "$pkg/GPL-3.txt"
 cp "$(go env GOROOT)/LICENSE" "$pkg/Go-LICENSE.txt"
-cp release/notes.md "$pkg/README.txt"
+cp "${PACKAGE_NOTES:-release/notes.md}" "$pkg/README.txt"
 output="$PWD/dist/USB-Bridge-$target"
 if [[ $os == windows ]]; then
  unzip -qj "$dir/$file" -d "$pkg"

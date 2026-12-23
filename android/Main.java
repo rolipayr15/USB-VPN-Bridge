@@ -29,8 +29,7 @@ public class Main extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(26),dp(68),dp(26),dp(60));
         scroll.addView(box); setContentView(scroll);
-        line("USB   /   ANDROID    →    WINDOWS",13,0xff65e3cf);
-        line("USB Bridge • Beta 5",27,0xffffffff);
+        line("USB Bridge • Beta 7",27,0xffffffff);
         state=line("",18,0xff65e3cf);
         line("КОД ДЛЯ КОМПЬЮТЕРА",13,0xffafc0da);
         code=line("",38,0xffffffff);
@@ -43,28 +42,21 @@ public class Main extends Activity {
         toggle.setAllCaps(false); toggle.setTextSize(18);
         box.addView(toggle,-1,dp(56));
         hint=line("",16,0xffafc0da);
-        Button test=new Button(this);
-        test.setText("Проверить HTTPS • 2ip.ru");
-        box.addView(test);
-        test.setOnClickListener(v->{
-            test.setEnabled(false);
-            new Thread(()->{
-                javax.net.ssl.HttpsURLConnection c=null;
-                try {
-                    android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
-                    android.net.Network n=cm.getActiveNetwork();
-                    android.net.NetworkCapabilities caps=cm.getNetworkCapabilities(n);
-                    if(caps==null || !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN))
-                        throw new IllegalStateException("Нет VPN");
-                    Journal.add("TEST 2ip.ru VPN="+n+" DNS="+java.util.Arrays.toString(n.getAllByName("2ip.ru")));
-                    c=(javax.net.ssl.HttpsURLConnection)n.openConnection(new java.net.URL("https://2ip.ru/"));
-                    c.setConnectTimeout(10000); c.setReadTimeout(10000);
-                    c.setInstanceFollowRedirects(false);
-                    Journal.add("TEST 2ip.ru HTTP "+c.getResponseCode()+" "+c.getCipherSuite());
-                } catch(Exception e){Journal.add("TEST 2ip.ru "+e);}
-                finally {if(c!=null)c.disconnect(); runOnUiThread(()->test.setEnabled(true));}
-            }).start();
-        });
+        if(Build.VERSION.SDK_INT>=30){
+            Button settings=new Button(this);
+            settings.setText("Настройки разработчика");
+            settings.setAllCaps(false);
+            box.addView(settings);
+            settings.setOnClickListener(v->{
+                try {startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));}
+                catch(android.content.ActivityNotFoundException | SecurityException e){
+                    Toast.makeText(this,"Откройте настройки разработчика вручную",Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+        CheckBox details=new CheckBox(this);
+        details.setText("Журнал");
+        box.addView(details);
         Button copy=new Button(this);
         copy.setText("Копировать журнал (IP и домены)");
         box.addView(copy);
@@ -78,6 +70,15 @@ public class Main extends Activity {
         box.addView(clear);
         clear.setOnClickListener(v->Journal.clear());
         logs=line("",12,0xffafc0da);
+        copy.setVisibility(View.GONE);
+        clear.setVisibility(View.GONE);
+        logs.setVisibility(View.GONE);
+        details.setOnCheckedChangeListener((button,checked)->{
+            int visibility=checked?View.VISIBLE:View.GONE;
+            copy.setVisibility(visibility);
+            clear.setVisibility(visibility);
+            logs.setVisibility(visibility);
+        });
         toggle.setOnClickListener(v->{
             Intent i=new Intent(this,Bridge.class);
             if(Bridge.relay==null) startForegroundService(i); else stopService(i);
@@ -95,9 +96,9 @@ public class Main extends Activity {
             toggle.setEnabled(vpn||r!=null);
             toggle.setText(r==null?"Запустить":"Остановить");
             hint.setText((Bridge.error.isEmpty()?"":Bridge.error+"\n")+(r!=null?
-                "Подключите USB, подтвердите отладку и введите код в USB Bridge на ПК. Приложение можно свернуть.":
+                "Выберите USB или Wi-Fi на ПК и введите этот код.":
                 "Включите VPN и блокировку соединений без VPN. Разрешите приложению доступ к сети."));
-            logs.setText(Journal.read(20));
+            if(logs.isShown()) logs.setText(Journal.read(20));
             box.postDelayed(this,800);
         }
     };

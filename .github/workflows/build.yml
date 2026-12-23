@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags: ['v1.1.0-beta.7']
 permissions:
   contents: read
 jobs:
@@ -28,20 +29,26 @@ jobs:
           export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH:$(go env GOPATH)/bin"
           bash build-android.sh
           go install github.com/akavel/rsrc@v0.10.2
-          go -C windows test -timeout 30s compare.go compare_test.go
+          go -C windows test -timeout 30s transport.go transport_test.go
+          GOOS=windows go -C windows vet ./...
           bash build-windows.sh
+          export PACKAGE_NOTES=release/beta7.md
+          bash release/package.sh windows-arm64
+          bash release/package.sh windows-386
+          cp release/beta7.md dist/notes.md
           cd dist
-          sha256sum USB-Bridge-Windows-x64.zip > SHA256SUMS
+          sha256sum USB-Bridge.apk USB-Bridge-*.zip > SHA256SUMS
       - uses: actions/upload-artifact@v6
         with:
           name: USB-Bridge
           path: |
             dist/USB-Bridge.apk
-            dist/USB-Bridge-Windows-x64.zip
+            dist/USB-Bridge-*.zip
+            dist/notes.md
             dist/SHA256SUMS
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/tags/v1.1.0-beta.7'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -53,6 +60,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view v0.1.0-beta.6 -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create v0.1.0-beta.6 -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title 'USB Bridge 0.1 beta 6 Windows' --notes 'Обновите только Windows. Android остаётся Beta 5. Добавлено сравнение TUN и USB SOCKS для одного IP.  Скачайте также [ADB для Windows](https://dl.google.com/android/repository/platform-tools-latest-windows.zip). Инструкция в README. APK с тестовой подписью, EXE без Authenticode. На реальных устройствах не проверено.' USB-Bridge-Windows-x64.zip SHA256SUMS
-          fi
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title 'USB Bridge 1.1 Beta 7 • Wi-Fi ADB' --notes-file notes.md USB-Bridge.apk USB-Bridge-*.zip SHA256SUMS

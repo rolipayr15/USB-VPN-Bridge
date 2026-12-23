@@ -42,7 +42,7 @@ public class Bridge extends Service {
             if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
                 throw new IllegalStateException("Нет VPN");
             LinkProperties props=cm.getLinkProperties(network);
-            Journal.add("Beta 5 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
+            Journal.add("Beta 7 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
             final Network vpnNet=network;
             relay=new Relay(pin,new Relay.Route(){
                 public byte[] dns(byte[] query) throws java.io.IOException {

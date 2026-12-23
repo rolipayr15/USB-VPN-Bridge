@@ -1,10 +1,7 @@
 package main
 
 import (
-	"fmt"
 	"github.com/lxn/walk"
-	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -75,24 +72,4 @@ func (w *debugStream) Write(p []byte) (int, error) {
 		record(strings.ReplaceAll(ansi.ReplaceAllString(strings.TrimSpace(line), ""), w.code, "[hidden]"))
 	}
 	return len(p), nil
-}
-func testHTTPS() {
-	if cancel == nil {
-		report("Сначала подключите телефон.")
-		return
-	}
-	code := strings.TrimSpace(pin.Text())
-	go func() {
-		proxy := &url.URL{Scheme: "socks5", Host: "127.0.0.1:28480", User: url.UserPassword("usb", code)}
-		tr := &http.Transport{Proxy: http.ProxyURL(proxy), DisableKeepAlives: true}
-		client := &http.Client{Transport: tr, Timeout: 18 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		record("TEST USB SOCKS → 2ip.ru:443 (без TUN и DNS Windows)")
-		r, err := client.Get("https://2ip.ru/")
-		if err != nil {
-			record("TEST USB " + strings.ReplaceAll(err.Error(), code, "[hidden]"))
-			return
-		}
-		defer r.Body.Close()
-		record(fmt.Sprintf("TEST USB 2ip.ru TLS OK HTTP %d", r.StatusCode))
-	}()
 }

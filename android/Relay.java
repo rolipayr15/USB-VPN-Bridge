@@ -183,7 +183,6 @@ public final class Relay implements Closeable {
                     while(true) {
                         DatagramPacket p = new DatagramPacket(b,b.length);
                         d.receive(p);
-                        Journal.add(id+"down "+p.getSocketAddress()+" bytes="+p.getLength());
                         if(!fixed) {
                             byte[] ip = p.getAddress().getAddress();
                             out.writeByte(ip.length==4?0:1);
@@ -204,7 +203,6 @@ public final class Relay implements Closeable {
                 DatagramPacket p = new DatagramPacket(b,n);
                 if(!fixed) p.setSocketAddress(target);
                 d.send(p);
-                Journal.add(id+"up "+p.getSocketAddress()+" bytes="+n);
                 up.addAndGet(n);
             }
         } finally { open.remove(socket); }
