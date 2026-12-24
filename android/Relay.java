@@ -8,7 +8,18 @@ import java.util.concurrent.atomic.AtomicLong;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 public final class Relay implements Closeable {
-    private final ServerSocket server = new ServerSocket();
+    private final ServerSocket server;
+    private final boolean direct;
+    private int failures;
+    private long blockedUntil=System.nanoTime()/1000000L;
+    private synchronized boolean blocked(){return System.nanoTime()/1000000L<blockedUntil;}
+    private synchronized void failed(){
+        if(direct && ++failures>=5){
+            failures=0;
+            blockedUntil=System.nanoTime()/1000000L+30000;
+            Journal.add("Слишком много попыток. Пауза 30 с.");
+        }
+    }
     private final Set<Closeable> open = ConcurrentHashMap.newKeySet();
     private final Semaphore slots = new Semaphore(160);
     private final String pin;
@@ -21,10 +32,17 @@ public final class Relay implements Closeable {
     }
     private final Route route;
     public Relay(String pin, Route route) throws IOException {
+        this(pin,route,null);
+    }
+    public Relay(String pin, Route route, javax.net.ssl.SSLServerSocket secure) throws IOException {
+        direct=secure!=null;
+        server=direct?secure:new ServerSocket();
         this.route=route;
         this.pin = pin;
+        if(!direct){
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress("127.0.0.1",28481));
+        }
         new Thread(this::listen).start();
     }
     private synchronized void track(Closeable c) throws IOException {
@@ -35,6 +53,8 @@ public final class Relay implements Closeable {
         try {
             while (true) {
                 Socket s = server.accept();
+                if(direct && (blocked() || !(s.getInetAddress().isSiteLocalAddress() && s.getLocalAddress().isSiteLocalAddress() ||
+                    s.getInetAddress().isLoopbackAddress() && s.getLocalAddress().isLoopbackAddress()))) { s.close(); continue; }
                 if (!slots.tryAcquire()) { Journal.add("LIMIT 160"); s.close(); continue; }
                 track(s);
                 new Thread(() -> {
@@ -76,8 +96,9 @@ public final class Relay implements Closeable {
         if(!auth) { out.writeShort(0x05ff); return; }
         out.writeShort(0x0502);
         if(in.read()!=1 || !"usb".equals(field(in)) || !pin.equals(field(in))) {
-            Journal.add("SOCKS auth failed"); out.writeShort(0x0101); return;
+            failed(); Journal.add("SOCKS auth failed"); out.writeShort(0x0101); return;
         }
+        if(direct && blocked()) return;
         out.writeShort(0x0100);
         int version=in.read();
         if(version==-1) return; // Windows heartbeat
@@ -93,7 +114,7 @@ public final class Relay implements Closeable {
         byte[] reply = {5,0,0,1,0,0,0,0,0,0};
         if(address.equals("sp.v2.udp-over-tcp.arpa")) {
             out.write(reply);
-            udp(s,in,out);
+            udp(s,in,new DataOutputStream(new BufferedOutputStream(out,4096)));
             return;
         }
         // Reserved TEST-NET marker, handled here without an external connection.
@@ -191,6 +212,7 @@ public final class Relay implements Closeable {
                         }
                         out.writeShort(p.getLength());
                         out.write(b,0,p.getLength());
+                        out.flush();
                         down.addAndGet(p.getLength());
                     }
                 } catch(IOException e) { if(!d.isClosed()) Journal.add(id+e); try { s.close(); } catch(IOException ignored) {} }

@@ -11,7 +11,9 @@ import java.util.Locale;
 public class Main extends Activity {
     LinearLayout box;
     TextView state,code,stats,hint,logs;
-    Button toggle;
+    Button toggle,settings;
+    CheckBox hotspot;
+    TextView fingerprint;
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView line(String text,int size,int color){
         TextView t=new TextView(this);
@@ -29,11 +31,16 @@ public class Main extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(26),dp(68),dp(26),dp(60));
         scroll.addView(box); setContentView(scroll);
-        line("USB Bridge • Beta 7",27,0xffffffff);
+        line("USB Bridge • Beta 8",27,0xffffffff);
+        hotspot=new CheckBox(this);
+        hotspot.setText("Точка доступа без ADB");
+        hotspot.setChecked(Bridge.relay==null || Bridge.direct);
+        box.addView(hotspot);
         state=line("",18,0xff65e3cf);
         line("КОД ДЛЯ КОМПЬЮТЕРА",13,0xffafc0da);
         code=line("",38,0xffffffff);
         code.setLetterSpacing(0.08f);
+        fingerprint=line("",16,0xff65e3cf);
         stats=line("",17,0xffafc0da);
         toggle=new Button(this);
         GradientDrawable bg=new GradientDrawable();
@@ -43,7 +50,7 @@ public class Main extends Activity {
         box.addView(toggle,-1,dp(56));
         hint=line("",16,0xffafc0da);
         if(Build.VERSION.SDK_INT>=30){
-            Button settings=new Button(this);
+            settings=new Button(this);
             settings.setText("Настройки разработчика");
             settings.setAllCaps(false);
             box.addView(settings);
@@ -80,7 +87,7 @@ public class Main extends Activity {
             logs.setVisibility(visibility);
         });
         toggle.setOnClickListener(v->{
-            Intent i=new Intent(this,Bridge.class);
+            Intent i=new Intent(this,Bridge.class).putExtra("hotspot",hotspot.isChecked());
             if(Bridge.relay==null) startForegroundService(i); else stopService(i);
         });
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
@@ -89,6 +96,11 @@ public class Main extends Activity {
     final Runnable tick=new Runnable(){
         public void run(){
             Relay r=Bridge.relay;
+            hotspot.setEnabled(r==null);
+            if(r!=null) hotspot.setChecked(Bridge.direct);
+            if(settings!=null) settings.setVisibility(hotspot.isChecked()?View.GONE:View.VISIBLE);
+            fingerprint.setVisibility(r!=null && Bridge.direct?View.VISIBLE:View.GONE);
+            fingerprint.setText("Сверьте на ПК • "+Hotspot.fingerprint);
             boolean vpn=Bridge.vpn(Main.this);
             state.setText(!vpn?"VPN недоступен":r==null?"VPN активен":"Служба активна  •  VPN");
             code.setText(r==null?"—  —  —  —":Bridge.pin.substring(0,4)+" "+Bridge.pin.substring(4));
@@ -96,8 +108,8 @@ public class Main extends Activity {
             toggle.setEnabled(vpn||r!=null);
             toggle.setText(r==null?"Запустить":"Остановить");
             hint.setText((Bridge.error.isEmpty()?"":Bridge.error+"\n")+(r!=null?
-                "Выберите USB или Wi-Fi на ПК и введите этот код.":
-                "Включите VPN и блокировку соединений без VPN. Разрешите приложению доступ к сети."));
+                (Bridge.direct?"Подключите ПК к точке доступа. Подтвердите совпадение отпечатка на ПК.":"Выберите ADB на ПК и введите код."):
+                (hotspot.isChecked()?"Включите защищённую точку доступа и VPN. Служба будет доступна в локальной сети.":"Включите VPN и отладку ADB.")));
             if(logs.isShown()) logs.setText(Journal.read(20));
             box.postDelayed(this,800);
         }

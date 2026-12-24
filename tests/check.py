@@ -2,13 +2,21 @@ import ssl
 import json, socket, subprocess, threading, time, tempfile, pathlib, os
 with tempfile.TemporaryDirectory() as t:
     subprocess.run(['javac','-d',t,'android/Journal.java','android/Relay.java','tests/Server.java'],check=True)
+    hotspot=os.getenv("HOTSPOT")=="1"
+    proxy=None
+    port=28480 if hotspot else 28481
     p=json.load(open('windows/pc.json'))
     p['inbounds']=[dict(type='direct',listen='127.0.0.1',listen_port=28482,override_address='127.0.0.1',override_port=28483)]
     p['inbounds'].append(dict(type='direct',listen='127.0.0.1',listen_port=28484,override_address='127.0.0.1',override_port=53))
-    p['outbounds'][0].update(server_port=28481,password='12345678')
+    p['outbounds'][0].update(server_port=port,password='12345678')
     config=pathlib.Path(t)/'test.json'
     config.write_text(json.dumps(p))
-    server=subprocess.Popen(['java','-cp',t,'Server'])
+    if hotspot:
+        subprocess.run(['keytool','-genkeypair','-alias','test','-keyalg','EC','-keystore',t+'/test.p12','-storepass','testing','-dname','CN=Bridge'],check=True)
+        subprocess.run(['go','test','-c','-o',t+'/proxy','hotspot.go','hotspot_test.go'],cwd='windows',check=True)
+        server=subprocess.Popen(['java','-Djavax.net.ssl.keyStore='+t+'/test.p12','-Djavax.net.ssl.keyStorePassword=testing','-cp',t,'Server','tls'])
+    else:
+        server=subprocess.Popen(['java','-cp',t,'Server'])
     client=subprocess.Popen([os.environ['SB'],'run','-c',config])
     def echo(s):
         if s.type==1:
@@ -18,13 +26,17 @@ with tempfile.TemporaryDirectory() as t:
             s.sendto(b,a)
     try:
         time.sleep(1)
+        if hotspot:
+            proxy=subprocess.Popen([t+'/proxy','-test.run=TestJavaProxy'],stdout=subprocess.PIPE,text=True)
+            line=proxy.stdout.readline().strip()
+            assert line=='ready',line+proxy.stdout.read()
         assert server.poll() is None and client.poll() is None
-        with socket.create_connection(('127.0.0.1',28481),3) as c:
+        with socket.create_connection(('127.0.0.1',port),3) as c:
             c.sendall(b'\x05\x01\x02')
             assert c.recv(2)==b'\x05\x02'
             c.sendall(b'\x01\x03usb\x03bad')
             assert c.recv(2)==b'\x01\x01'
-        with socket.create_connection(('127.0.0.1',28481),3) as c:
+        with socket.create_connection(('127.0.0.1',port),3) as c:
             c.sendall(b'\x05\x01\x02\x01\x03usb\x0812345678\x55')
             assert c.makefile('rb').read(12)==b'\x05\x02\x01\x00USB-DNS1'
             print('Authenticated DNS capability OK')
@@ -69,4 +81,5 @@ with tempfile.TemporaryDirectory() as t:
                     assert c.makefile('rb').read().split(b'\r\n\r\n',1)[1]==payload
                     print(version,'HTTPS 256 KiB OK')
     finally:
+        if proxy: proxy.terminate();proxy.wait()
         for proc in (client,server): proc.terminate(); proc.wait()

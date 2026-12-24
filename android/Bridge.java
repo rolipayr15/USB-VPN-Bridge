@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.security.SecureRandom;
 
 public class Bridge extends Service {
+    static boolean direct;
     static Relay relay;
     static String pin="", error="";
     private final Handler timer=new Handler(Looper.getMainLooper());
@@ -42,8 +43,9 @@ public class Bridge extends Service {
             if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
                 throw new IllegalStateException("Нет VPN");
             LinkProperties props=cm.getLinkProperties(network);
-            Journal.add("Beta 7 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
+            Journal.add("Beta 8 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
             final Network vpnNet=network;
+            direct=intent!=null && intent.getBooleanExtra("hotspot",false);
             relay=new Relay(pin,new Relay.Route(){
                 public byte[] dns(byte[] query) throws java.io.IOException {
                     java.util.concurrent.CompletableFuture<byte[]> result=new java.util.concurrent.CompletableFuture<>();
@@ -68,8 +70,8 @@ public class Bridge extends Service {
                     for(java.net.InetAddress ip:ips) if(ip instanceof java.net.Inet4Address) return ip;
                     return ips[0];
                 }
-            });
-            Journal.add("Listening 127.0.0.1:28481");
+            },direct?Hotspot.open():null);
+            Journal.add(direct?"Hotspot TLS 28482":"ADB 127.0.0.1:28481");
             error="";
             check();
         } catch(Exception e) { error=e.toString(); Journal.add(error); stopSelf(); }

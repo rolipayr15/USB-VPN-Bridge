@@ -52,7 +52,7 @@ func adb(args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 7 или снимите галочку DNS через Android.")
+var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 8.")
 
 func probe(code string, requireDNS bool) error {
 	c, e := net.DialTimeout("tcp4", "127.0.0.1:28480", 2*time.Second)
@@ -88,7 +88,7 @@ func probe(code string, requireDNS bool) error {
 	}
 	return nil
 }
-func session(ctx context.Context, code, wifi string, androidDNS, system bool) {
+func session(ctx context.Context, code, wifi string, androidDNS, system, direct bool) {
 	defer window.Synchronize(func() {
 		cancel = nil
 		if closing {
@@ -97,38 +97,59 @@ func session(ctx context.Context, code, wifi string, androidDNS, system bool) {
 		}
 		transportControls.SetEnabled(true)
 		systemStack.SetEnabled(true)
+		gatewayInput.SetEnabled(true)
 		phoneDNS.SetEnabled(true)
 		pin.SetEnabled(true)
 		button.SetEnabled(true)
 		button.SetText("Подключить")
 	})
-	mode := "USB"
-	if wifi != "" {
-		mode = "Wi-Fi"
+	mode := "Точка доступа"
+	var e error
+	var serial string
+	var forward func() error
+	if direct {
+		if wifi == "" {
+			wifi, e = gateway()
+			if e != nil {
+				report(e.Error())
+				return
+			}
+		}
+		closeTunnel, err := startHotspot(ctx, wifi)
+		if err != nil {
+			report(err.Error())
+			return
+		}
+		defer closeTunnel()
+	} else {
+		mode = "USB"
+		if wifi != "" {
+			mode = "Wi-Fi"
+		}
+		report("Подключение по " + mode + "…")
+		serial, e = selectDevice(adb, wifi)
+		if e != nil {
+			report(e.Error())
+			return
+		}
+		forward = func() error {
+			_, err := adb("-s", serial, "forward", "--no-rebind", "tcp:28480", "tcp:28481")
+			return err
+		}
+		if e = forward(); e != nil {
+			report(e.Error())
+			return
+		}
+		record("ADB " + mode + " 127.0.0.1:28480 → Android 127.0.0.1:28481")
+		defer adb("-s", serial, "forward", "--remove", "tcp:28480")
 	}
-	report("Подключение по " + mode + "…")
-	serial, e := selectDevice(adb, wifi)
-	if e != nil {
-		report(e.Error())
-		return
-	}
-	forward := func() error {
-		_, err := adb("-s", serial, "forward", "--no-rebind", "tcp:28480", "tcp:28481")
-		return err
-	}
-	if e = forward(); e != nil {
-		report(e.Error())
-		return
-	}
-	record("ADB " + mode + " 127.0.0.1:28480 → Android 127.0.0.1:28481")
-	defer adb("-s", serial, "forward", "--remove", "tcp:28480")
 	if e = probe(code, androidDNS); e != nil {
 		if e == errDNSCapability {
 			report(e.Error())
 			return
 		}
 		record("SOCKS: " + e.Error())
-		report("Проверьте код, VPN и запуск службы на телефоне.")
+		report("Проверьте код и VPN. После пяти ошибок подождите 30 секунд.")
 		return
 	}
 	report("Телефон авторизован. Запуск TUN…")
@@ -164,13 +185,15 @@ func session(ctx context.Context, code, wifi string, androidDNS, system bool) {
 			if ctx.Err() != nil {
 				continue
 			}
-			next := mode + " подключён   •   TUN запущен"
+			next := mode + "   •   TUN запущен"
 			if e := probe(code, false); e != nil {
 				record("SOCKS heartbeat: " + e.Error())
 				next = "Нет связи. Повторное подключение…"
-				if id, err := selectDevice(adb, wifi); err == nil && id == serial {
-					if probe(code, false) == nil || (forward() == nil && probe(code, androidDNS) == nil) {
-						next = mode + " подключён   •   TUN запущен"
+				if !direct {
+					if id, err := selectDevice(adb, wifi); err == nil && id == serial {
+						if probe(code, false) == nil || (forward() == nil && probe(code, androidDNS) == nil) {
+							next = mode + "   •   TUN запущен"
+						}
 					}
 				}
 			}
@@ -197,7 +220,16 @@ func toggle() {
 	}
 
 	wifi := ""
-	if wireless.Checked() {
+	if hotspot.Checked() {
+		if ip := strings.TrimSpace(gatewayInput.Text()); ip != "" {
+			var err error
+			wifi, err = endpoint(ip + ":28482")
+			if err != nil {
+				report("Введите локальный IPv4 телефона без порта.")
+				return
+			}
+		}
+	} else if wireless.Checked() {
 		var err error
 		wifi, err = endpoint(connectAddr.Text())
 		if err != nil {
@@ -210,29 +242,33 @@ func toggle() {
 	ctx, cancel = context.WithCancel(context.Background())
 	pin.SetEnabled(false)
 	button.SetText("Отключить")
+	gatewayInput.SetEnabled(false)
 	phoneDNS.SetEnabled(false)
 	systemStack.SetEnabled(false)
-	go session(ctx, code, wifi, phoneDNS.Checked(), systemStack.Checked())
+	go session(ctx, code, wifi, phoneDNS.Checked(), systemStack.Checked(), hotspot.Checked())
 }
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 7", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 8", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{
 			Label{Text: "USB Bridge", Font: Font{Family: "Segoe UI", PointSize: 23, Bold: true}, TextColor: walk.RGB(13, 99, 104)},
 			Composite{AssignTo: &transportControls, Layout: VBox{MarginsZero: true}, Children: []Widget{
-				CheckBox{AssignTo: &wireless, Name: "wireless", Text: "Подключиться по Wi-Fi вместо USB"},
-				Composite{Visible: Bind("wireless.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
-					CheckBox{Name: "pairing", Text: "Первое подключение — сопряжение ADB"},
-					Composite{Visible: Bind("pairing.Checked"), Layout: HBox{MarginsZero: true}, Children: []Widget{
-						LineEdit{AssignTo: &pairAddr, CueBanner: "IP:порт сопряжения"},
-						LineEdit{AssignTo: &pairCode, MaxLength: 6, PasswordMode: true, CueBanner: "6 цифр ADB"},
-						PushButton{Text: "Сопрячь", OnClicked: pairPhone},
+				CheckBox{AssignTo: &hotspot, Name: "hotspot", Checked: true, Text: "Точка доступа телефона без ADB"},
+				Composite{Visible: Bind("!hotspot.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
+					CheckBox{AssignTo: &wireless, Name: "wireless", Text: "Подключиться по Wi-Fi вместо USB"},
+					Composite{Visible: Bind("wireless.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
+						CheckBox{Name: "pairing", Text: "Первое подключение — сопряжение ADB"},
+						Composite{Visible: Bind("pairing.Checked"), Layout: HBox{MarginsZero: true}, Children: []Widget{
+							LineEdit{AssignTo: &pairAddr, CueBanner: "IP:порт сопряжения"},
+							LineEdit{AssignTo: &pairCode, MaxLength: 6, PasswordMode: true, CueBanner: "6 цифр ADB"},
+							PushButton{Text: "Сопрячь", OnClicked: pairPhone},
+						}},
+						Label{Text: "IP и порт на главном экране беспроводной отладки"},
+						LineEdit{AssignTo: &connectAddr, CueBanner: "IP:порт подключения"},
 					}},
-					Label{Text: "IP и порт на главном экране беспроводной отладки"},
-					LineEdit{AssignTo: &connectAddr, CueBanner: "IP:порт подключения"},
 				}},
 			}},
 			Label{Text: "Запустите службу Android и введите код с экрана телефона."},
@@ -242,6 +278,7 @@ func main() {
 			}},
 			CheckBox{Name: "options", Text: "Настройки"},
 			Composite{Visible: Bind("options.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
+				LineEdit{AssignTo: &gatewayInput, Visible: Bind("hotspot.Checked"), CueBanner: "IPv4 телефона (пусто — автоматически)"},
 				CheckBox{AssignTo: &phoneDNS, Checked: true, Text: "DNS через VPN Android (иначе Cloudflare DoH)"},
 				CheckBox{AssignTo: &systemStack, Checked: true, Text: "Системный стек TCP Windows (иначе gVisor)"},
 			}},
@@ -278,7 +315,8 @@ func main() {
 	window.Run()
 }
 
-var wireless *walk.CheckBox
+var wireless, hotspot *walk.CheckBox
+var gatewayInput *walk.LineEdit
 var transportControls *walk.Composite
 var pairAddr, pairCode, connectAddr *walk.LineEdit
 
