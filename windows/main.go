@@ -52,7 +52,7 @@ func adb(args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 10.")
+var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 11.")
 
 func probe(code string, requireDNS bool) error {
 	c, e := net.DialTimeout("tcp4", "127.0.0.1:28480", 2*time.Second)
@@ -88,7 +88,7 @@ func probe(code string, requireDNS bool) error {
 	}
 	return nil
 }
-func session(ctx context.Context, code, wifi string, androidDNS, system, direct bool) {
+func session(ctx context.Context, code, wifi string, androidDNS, system, direct, reverse bool) {
 	defer window.Synchronize(func() {
 		cancel = nil
 		if closing {
@@ -114,6 +114,22 @@ func session(ctx context.Context, code, wifi string, androidDNS, system, direct 
 				report(e.Error())
 				return
 			}
+		}
+		if reverse {
+			local, err := wifiPC(wifi)
+			if err != nil {
+				report(err.Error())
+				return
+			}
+			phone, _, _ := net.SplitHostPort(wifi)
+			var stop func()
+			ctx, stop, err = reverseContext(ctx, local, phone)
+			if err != nil {
+				report(err.Error())
+				return
+			}
+			defer stop()
+			report("Ожидаю телефон на " + local + ":28486")
 		}
 		closeTunnel, err := startHotspot(ctx, wifi)
 		if err != nil {
@@ -245,18 +261,19 @@ func toggle() {
 	gatewayInput.SetEnabled(false)
 	phoneDNS.SetEnabled(false)
 	systemStack.SetEnabled(false)
-	go session(ctx, code, wifi, phoneDNS.Checked(), systemStack.Checked(), hotspot.Checked())
+	go session(ctx, code, wifi, phoneDNS.Checked(), systemStack.Checked(), hotspot.Checked(), reverseBox.Checked())
 }
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 10", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 11", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{
 			Label{Text: "USB Bridge", Font: Font{Family: "Segoe UI", PointSize: 23, Bold: true}, TextColor: walk.RGB(13, 99, 104)},
 			Composite{AssignTo: &transportControls, Layout: VBox{MarginsZero: true}, Children: []Widget{
 				CheckBox{AssignTo: &hotspot, Name: "hotspot", Checked: true, Text: "Точка доступа телефона без ADB"},
+				CheckBox{AssignTo: &reverseBox, Visible: Bind("hotspot.Checked"), Text: "Обратный Wi-Fi (телефон подключается к ПК)", OnCheckedChanged: showPC},
 				Composite{Visible: Bind("!hotspot.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
 					CheckBox{AssignTo: &wireless, Name: "wireless", Text: "Подключиться по Wi-Fi вместо USB"},
 					Composite{Visible: Bind("wireless.Checked"), Layout: VBox{MarginsZero: true}, Children: []Widget{
@@ -316,6 +333,7 @@ func main() {
 }
 
 var wireless, hotspot *walk.CheckBox
+var reverseBox *walk.CheckBox
 var gatewayInput *walk.LineEdit
 var transportControls *walk.Composite
 var pairAddr, pairCode, connectAddr *walk.LineEdit

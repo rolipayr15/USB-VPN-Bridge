@@ -13,6 +13,7 @@ public class Main extends Activity {
     TextView state,code,stats,hint,logs;
     Button toggle,settings;
     CheckBox hotspot;
+    EditText pc;
     TextView fingerprint;
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     TextView line(String text,int size,int color){
@@ -31,11 +32,15 @@ public class Main extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(26),dp(68),dp(26),dp(60));
         scroll.addView(box); setContentView(scroll);
-        line("USB Bridge • Beta 10",27,0xffffffff);
+        line("USB Bridge • Beta 11",27,0xffffffff);
         hotspot=new CheckBox(this);
         hotspot.setText("Точка доступа без ADB");
         hotspot.setChecked(Bridge.relay==null || Bridge.direct);
         box.addView(hotspot);
+        pc=new EditText(this);
+        pc.setHint("IPv4 ПК для обратного Wi-Fi (необязательно)");
+        pc.setSingleLine(true);
+        box.addView(pc);
         state=line("",18,0xff65e3cf);
         line("КОД ДЛЯ КОМПЬЮТЕРА",13,0xffafc0da);
         code=line("",38,0xffffffff);
@@ -87,7 +92,7 @@ public class Main extends Activity {
             logs.setVisibility(visibility);
         });
         toggle.setOnClickListener(v->{
-            Intent i=new Intent(this,Bridge.class).putExtra("hotspot",hotspot.isChecked());
+            Intent i=new Intent(this,Bridge.class).putExtra("hotspot",hotspot.isChecked()).putExtra("pc",pc.getText().toString().trim());
             if(Bridge.relay==null) startForegroundService(i); else stopService(i);
         });
         if(Build.VERSION.SDK_INT>=33 && checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
@@ -96,6 +101,8 @@ public class Main extends Activity {
     final Runnable tick=new Runnable(){
         public void run(){
             Relay r=Bridge.relay;
+            pc.setVisibility(hotspot.isChecked()?View.VISIBLE:View.GONE);
+            pc.setEnabled(r==null);
             hotspot.setEnabled(r==null);
             if(r!=null) hotspot.setChecked(Bridge.direct);
             if(settings!=null) settings.setVisibility(hotspot.isChecked()?View.GONE:View.VISIBLE);

@@ -45,7 +45,7 @@ func startHotspot(ctx context.Context, addr string) (func(), error) {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return nil, errors.New("TCP подключён, но связь оборвалась до проверки TLS. Проверьте журнал LAN и TLS на телефоне")
 		}
-		return nil, errors.New("Телефон недоступен. Проверьте точку доступа, VPN и запуск Bridge")
+		return nil, err
 	}
 	discovery.Close()
 	answer := make(chan bool, 1)
@@ -65,4 +65,33 @@ func startHotspot(ctx context.Context, addr string) (func(), error) {
 		}
 	}
 	return forwardTLS(ctx, addr, id)
+}
+
+func wifiPC(addr string) (string, error) {
+	c, e := net.Dial("udp4", addr)
+	if e != nil {
+		return "", e
+	}
+	defer c.Close()
+	ip := c.LocalAddr().(*net.UDPAddr).IP
+	if !ip.IsPrivate() {
+		return "", errors.New("Нет локального IPv4 ПК")
+	}
+	return ip.String(), nil
+}
+func showPC() {
+	if !reverseBox.Checked() {
+		return
+	}
+	addr, e := gateway()
+	if e != nil {
+		report(e.Error())
+		return
+	}
+	ip, e := wifiPC(addr)
+	if e != nil {
+		report(e.Error())
+		return
+	}
+	report("Введите на телефоне IPv4 ПК " + ip + " и запустите службу")
 }

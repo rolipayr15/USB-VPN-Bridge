@@ -14,6 +14,16 @@ func TestJavaProxy(t *testing.T) {
 	}
 	ctx := context.Background()
 	addr := "127.0.0.1:28485"
+	if os.Getenv("REVERSE") == "1" {
+		var stop func()
+		var err error
+		ctx, stop, err = reverseContext(ctx, "127.0.0.1", "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		addr = "127.0.0.1:1"
+	}
 	c, id, err := phoneTLS(ctx, addr, nil)
 	for i := 0; err != nil && i < 20; i++ {
 		time.Sleep(200 * time.Millisecond)

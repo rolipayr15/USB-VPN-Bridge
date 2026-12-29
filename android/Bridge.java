@@ -43,9 +43,13 @@ public class Bridge extends Service {
             if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
                 throw new IllegalStateException("Нет VPN");
             LinkProperties props=cm.getLinkProperties(network);
-            Journal.add("Beta 10 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
+            Journal.add("Beta 11 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
             final Network vpnNet=network;
             direct=intent!=null && intent.getBooleanExtra("hotspot",false);
+            String ip=direct?intent.getStringExtra("pc"):null;
+            java.net.InetAddress pc=ip==null || ip.isEmpty()?null:InetAddresses.parseNumericAddress(ip);
+            if(pc!=null && (!(pc instanceof java.net.Inet4Address)||!pc.isSiteLocalAddress()))
+                throw new IllegalArgumentException("Введите локальный IPv4 ПК");
             relay=new Relay(pin,new Relay.Route(){
                 public byte[] dns(byte[] query) throws java.io.IOException {
                     java.util.concurrent.CompletableFuture<byte[]> result=new java.util.concurrent.CompletableFuture<>();
@@ -70,8 +74,11 @@ public class Bridge extends Service {
                     for(java.net.InetAddress ip:ips) if(ip instanceof java.net.Inet4Address) return ip;
                     return ips[0];
                 }
-            },direct?Hotspot.open():null);
-            Journal.add(direct?"Hotspot TLS 28482":"ADB 127.0.0.1:28481");
+            },direct?Hotspot.open(pc!=null):null);
+            if(pc!=null){
+                relay.reverse(pc,28486,Hotspot.context);
+                Journal.add("LAN reverse "+pc+":28486");
+            } else Journal.add(direct?"Hotspot TLS 28482":"ADB 127.0.0.1:28481");
             error="";
             check();
         } catch(Exception e) { error=e.toString(); Journal.add(error); stopSelf(); }

@@ -12,7 +12,8 @@ import javax.security.auth.x500.X500Principal;
 final class Hotspot {
     private static final String ALIAS="bridge-hotspot-v2";
     static String fingerprint="";
-    static SSLServerSocket open() throws Exception {
+    static SSLContext context;
+    static SSLServerSocket open(boolean reverse) throws Exception {
         KeyStore keys=KeyStore.getInstance("AndroidKeyStore");
         keys.load(null);
         if(!keys.containsAlias(ALIAS)){
@@ -33,9 +34,10 @@ final class Hotspot {
             text.append(String.format(Locale.ROOT,"%02X",digest[i]&255));
         }
         fingerprint=text.toString();
-        SSLServerSocket socket=TlsServer.create(key,cert);
+        context=TlsServer.context(key,cert);
+        SSLServerSocket socket=TlsServer.create(context);
         socket.setReuseAddress(true);
-        socket.bind(new InetSocketAddress("0.0.0.0",28482));
+        if(!reverse) socket.bind(new InetSocketAddress("0.0.0.0",28482));
         return socket;
     }
 }

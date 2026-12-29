@@ -31,9 +31,8 @@ with tempfile.TemporaryDirectory() as t:
             line=proxy.stdout.readline().strip()
             assert line=='ready',line+proxy.stdout.read()
         assert server.poll() is None and client.poll() is None
-        if not hotspot or os.getenv("PEERS"):
-            from peers import load_test
-            load_test(port,int(os.getenv("PEERS","144")))
+        from peers import load_test
+        load_test(port,int(os.getenv("PEERS","224")))
         with socket.create_connection(('127.0.0.1',port),3) as c:
             c.sendall(b'\x05\x01\x02')
             assert c.recv(2)==b'\x05\x02'

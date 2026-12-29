@@ -21,10 +21,10 @@ public final class Relay implements Closeable {
         }
     }
     private final Set<Closeable> open = ConcurrentHashMap.newKeySet();
-    private final Semaphore slots = new Semaphore(160);
+    private final Semaphore slots = new Semaphore(256);
     // Keep capacity for authentication, heartbeat and DNS during peer bursts.
-    private final Semaphore data = new Semaphore(144);
-    private final Semaphore pendingOther = new Semaphore(40);
+    private final Semaphore data = new Semaphore(224);
+    private final Semaphore pendingOther = new Semaphore(144,true);
     private final Semaphore pendingWeb = new Semaphore(8);
     private final String pin;
     public final AtomicLong up = new AtomicLong(), down = new AtomicLong();
@@ -47,31 +47,62 @@ public final class Relay implements Closeable {
         server.setReuseAddress(true);
         server.bind(new InetSocketAddress("127.0.0.1",28481));
         }
-        new Thread(this::listen).start();
+        if(server.isBound()) new Thread(this::listen).start();
     }
     private synchronized void track(Closeable c) throws IOException {
         if (server.isClosed()) { c.close(); throw new IOException(); }
         open.add(c);
     }
+    // Reverse mode keeps the same TLS server identity on an outbound LAN socket.
+    public void reverse(InetAddress pc,int port,javax.net.ssl.SSLContext ctx) {
+        if(!direct || !(pc.isSiteLocalAddress() || pc.isLoopbackAddress())) throw new IllegalArgumentException();
+        for(int i=0;i<4;i++) new Thread(() -> {
+            while(running()){
+                Socket raw=new Socket();
+                boolean handed=false;
+                try {
+                    track(raw);
+                    raw.connect(new InetSocketAddress(pc,port),3500);
+                    raw.setSoTimeout(0);
+                    if(raw.getInputStream().read()!=0x42) throw new EOFException();
+                    javax.net.ssl.SSLSocket tls=(javax.net.ssl.SSLSocket)ctx.getSocketFactory()
+                        .createSocket(raw,pc.getHostAddress(),port,true);
+                    tls.setUseClientMode(false);
+                    tls.setEnabledProtocols(new String[]{"TLSv1.3"});
+                    dispatch(tls);
+                    handed=true;
+                } catch(Exception e){
+                    if(running()) Journal.add("LAN reverse "+e);
+                } finally {
+                    open.remove(raw);
+                    if(!handed) try {raw.close();} catch(IOException ignored){}
+                }
+                if(!handed || blocked()) try {Thread.sleep(1500);} catch(InterruptedException e){return;}
+            }
+        }).start();
+    }
     private void listen() {
         try {
             while (true) {
                 Socket s = server.accept();
-                if(direct) Journal.add("#"+s.getPort()+" LAN "+s.getInetAddress()+" -> "+s.getLocalAddress());
-                if(direct && (blocked() || !(s.getInetAddress().isSiteLocalAddress() && s.getLocalAddress().isSiteLocalAddress() ||
-                    s.getInetAddress().isLoopbackAddress() && s.getLocalAddress().isLoopbackAddress()))) {
-                    Journal.add("#"+s.getPort()+" LAN rejected "+(blocked()?"PIN cooldown":"address"));
-                    s.close(); continue;
-                }
-                if (!slots.tryAcquire()) { Journal.add("LIMIT 160"); s.close(); continue; }
-                track(s);
-                new Thread(() -> {
-                    try (Socket client = s) { handle(client); }
-                    catch (IOException | RuntimeException e) { Journal.add("#"+s.getPort()+" SOCKS "+e); }
-                    finally { open.remove(s); slots.release(); }
-                }).start();
+                dispatch(s);
             }
         } catch (IOException e) { if(!server.isClosed()) Journal.add("accept "+e); close(); }
+    }
+    private void dispatch(Socket s) throws IOException {
+        if(direct) Journal.add("#"+s.getPort()+" LAN "+s.getInetAddress()+" -> "+s.getLocalAddress());
+        if(direct && (blocked() || !(s.getInetAddress().isSiteLocalAddress() && s.getLocalAddress().isSiteLocalAddress() ||
+            s.getInetAddress().isLoopbackAddress() && s.getLocalAddress().isLoopbackAddress()))) {
+            Journal.add("#"+s.getPort()+" LAN rejected "+(blocked()?"PIN cooldown":"address"));
+            s.close(); return;
+        }
+        if (!slots.tryAcquire()) { Journal.add("LIMIT 256"); s.close(); return; }
+        track(s);
+        new Thread(() -> {
+            try (Socket client = s) { handle(client); }
+            catch (IOException | RuntimeException e) { Journal.add("#"+s.getPort()+" SOCKS "+e); }
+            finally { open.remove(s); slots.release(); }
+        }).start();
     }
     public boolean running() { return !server.isClosed(); }
     public synchronized void close() {
@@ -155,12 +186,16 @@ public final class Relay implements Closeable {
             }
         }
         if(!data.tryAcquire()){
-            Journal.add("BUSY data 144");
+            Journal.add("BUSY data 224");
             reply[1]=1; out.write(reply); return;
         }
         try {
             transfer(s,in,out,address,port,reply);
         } finally { data.release(); }
+    }
+    private boolean waitForDial() throws IOException {
+        try {return pendingOther.tryAcquire(1500,TimeUnit.MILLISECONDS);}
+        catch(InterruptedException e){Thread.currentThread().interrupt();throw new InterruptedIOException();}
     }
     private void transfer(Socket s, DataInputStream in, DataOutputStream out,
                           String address,int port,byte[] reply) throws IOException {
@@ -178,15 +213,15 @@ public final class Relay implements Closeable {
             boolean web=port==80 || port==443;
             Semaphore pending=pendingOther;
             if(web && pendingWeb.tryAcquire()) pending=pendingWeb;
-            else if(!pendingOther.tryAcquire()){
-                Journal.add(web ? "BUSY connecting 48" : "BUSY connecting other 40");
+            else if(!waitForDial()){
+                Journal.add("BUSY TCP queue timeout");
                 reply[1]=1; out.write(reply); return;
             }
             try {
                 route.bind(r);
                 InetAddress ip=route.resolve(address);
                 Journal.add(id+"resolved "+ip.getHostAddress());
-                r.connect(new InetSocketAddress(ip,port),web ? 12000 : 6000);
+                r.connect(new InetSocketAddress(ip,port),web ? 12000 : pendingOther.availablePermits()<96 ? 2600 : 6000);
                 Journal.add(id+"connected "+(System.nanoTime()-start)/1000000+"ms local="+r.getLocalAddress());
             }
             catch(IOException e) {
@@ -268,7 +303,12 @@ public final class Relay implements Closeable {
                 in.readFully(b,0,n);
                 DatagramPacket p = new DatagramPacket(b,n);
                 if(!fixed) p.setSocketAddress(target);
-                d.send(p);
+                try { d.send(p); }
+                catch(IOException e){
+                    if(fixed || d.isClosed()) throw e;
+                    Journal.add(id+"drop "+target+" "+e);
+                    continue;
+                }
                 up.addAndGet(n);
             }
         } finally { open.remove(socket); }

@@ -7,7 +7,7 @@ import javax.net.ssl.*;
 
 public final class TlsServer {
     private static final String ALIAS="bridge";
-    public static SSLServerSocket create(PrivateKey key, X509Certificate cert) throws GeneralSecurityException, java.io.IOException {
+    public static SSLContext context(PrivateKey key, X509Certificate cert) throws GeneralSecurityException, java.io.IOException {
         X509ExtendedKeyManager manager=new X509ExtendedKeyManager(){
             public String[] getClientAliases(String t,Principal[] p){return null;}
             public String chooseClientAlias(String[] t,Principal[] p,Socket s){return null;}
@@ -19,6 +19,9 @@ public final class TlsServer {
         };
         SSLContext ctx=SSLContext.getInstance("TLS");
         ctx.init(new KeyManager[]{manager},null,null);
+        return ctx;
+    }
+    public static SSLServerSocket create(SSLContext ctx) throws java.io.IOException {
         SSLServerSocket socket=(SSLServerSocket)ctx.getServerSocketFactory().createServerSocket();
         socket.setEnabledProtocols(new String[]{"TLSv1.3"});
         return socket;
