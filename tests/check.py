@@ -1,7 +1,9 @@
 import ssl
 import json, socket, subprocess, threading, time, tempfile, pathlib, os
 with tempfile.TemporaryDirectory() as t:
-    subprocess.run(['javac','-d',t,'android/Journal.java','android/Relay.java','android/Mux.java','android/TlsServer.java','tests/Server.java'],check=True)
+    lite=os.getenv("USB6")=="1"
+    sources=['android-usb/Relay.java','android-usb/UsbDns.java','tests/LiteServer.java'] if lite else ['android/Relay.java','android/Mux.java','android/TlsServer.java','tests/Server.java']
+    subprocess.run(['javac','-d',t,'android/Journal.java',*sources],check=True)
     hotspot=os.getenv("HOTSPOT")=="1"
     proxy=None
     port=28480 if hotspot else 28481
@@ -16,7 +18,7 @@ with tempfile.TemporaryDirectory() as t:
         subprocess.run(['go','test','-c','-o',t+'/proxy','hotspot.go','mux.go','hotspot_test.go'],cwd='windows',check=True)
         server=subprocess.Popen(['java','-Djavax.net.ssl.keyStore='+t+'/test.p12','-Djavax.net.ssl.keyStorePassword=testing','-cp',t,'Server','tls'])
     else:
-        server=subprocess.Popen(['java','-cp',t,'Server'])
+        server=subprocess.Popen(['java','-cp',t,'usb.bridge.LiteServer' if lite else 'Server'],stdin=subprocess.PIPE)
     client=subprocess.Popen([os.environ['SB'],'run','-c',config])
     def echo(s):
         if s.type==1:
@@ -85,6 +87,21 @@ with tempfile.TemporaryDirectory() as t:
                     c.sendall(b'GET / HTTP/1.0\r\nHost: localhost\r\n\r\n')
                     assert c.makefile('rb').read().split(b'\r\n\r\n',1)[1]==payload
                     print(version,'HTTPS 256 KiB OK')
+        if lite:
+            with socket.socket() as listener, socket.create_connection(('127.0.0.1',port),3) as c:
+                listener.bind(('127.0.0.1',0))
+                listener.listen()
+                listener.settimeout(3)
+                c.sendall(bytes.fromhex('050102010375736208')+b'12345678'+bytes.fromhex('050100017f000001')+listener.getsockname()[1].to_bytes(2,'big'))
+                assert c.makefile('rb').read(14)==bytes.fromhex('0502010005000001000000000000')
+                with listener.accept()[0] as peer:
+                    peer.settimeout(3)
+                    server.stdin.write(b'X')
+                    server.stdin.flush()
+                    assert c.recv(1)==peer.recv(1)==b''
+                with socket.socket() as probe:
+                    assert probe.connect_ex(('127.0.0.1',port))!=0
+                print('Simulated VPN loss closed both sockets and listener OK')
     finally:
         if proxy: proxy.terminate();proxy.wait()
         for proc in (client,server): proc.terminate(); proc.wait()
