@@ -53,8 +53,12 @@ public final class Relay implements Closeable {
         try {
             while (true) {
                 Socket s = server.accept();
+                if(direct) Journal.add("#"+s.getPort()+" LAN "+s.getInetAddress()+" -> "+s.getLocalAddress());
                 if(direct && (blocked() || !(s.getInetAddress().isSiteLocalAddress() && s.getLocalAddress().isSiteLocalAddress() ||
-                    s.getInetAddress().isLoopbackAddress() && s.getLocalAddress().isLoopbackAddress()))) { s.close(); continue; }
+                    s.getInetAddress().isLoopbackAddress() && s.getLocalAddress().isLoopbackAddress()))) {
+                    Journal.add("#"+s.getPort()+" LAN rejected "+(blocked()?"PIN cooldown":"address"));
+                    s.close(); continue;
+                }
                 if (!slots.tryAcquire()) { Journal.add("LIMIT 160"); s.close(); continue; }
                 track(s);
                 new Thread(() -> {
@@ -63,7 +67,7 @@ public final class Relay implements Closeable {
                     finally { open.remove(s); slots.release(); }
                 }).start();
             }
-        } catch (IOException e) { close(); }
+        } catch (IOException e) { if(!server.isClosed()) Journal.add("accept "+e); close(); }
     }
     public boolean running() { return !server.isClosed(); }
     public synchronized void close() {
@@ -88,6 +92,18 @@ public final class Relay implements Closeable {
     private void handle(Socket s) throws IOException {
         s.setSoTimeout(8000);
         s.setTcpNoDelay(true);
+        if(direct){
+            javax.net.ssl.SSLSocket tls=(javax.net.ssl.SSLSocket)s;
+            try {
+                tls.startHandshake();
+                Journal.add("#"+s.getPort()+" TLS OK "+tls.getSession().getProtocol());
+            } catch(IOException | RuntimeException e){
+                Throwable cause=e;
+                for(int i=0;i<8 && cause.getCause()!=null;i++) cause=cause.getCause();
+                Journal.add("#"+s.getPort()+" TLS failed "+cause+(cause==e?"":" ("+e+")"));
+                return;
+            }
+        }
         DataInputStream in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
         DataOutputStream out = new DataOutputStream(s.getOutputStream());
         if (in.read()!=5) return;

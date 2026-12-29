@@ -1,7 +1,7 @@
 import ssl
 import json, socket, subprocess, threading, time, tempfile, pathlib, os
 with tempfile.TemporaryDirectory() as t:
-    subprocess.run(['javac','-d',t,'android/Journal.java','android/Relay.java','tests/Server.java'],check=True)
+    subprocess.run(['javac','-d',t,'android/Journal.java','android/Relay.java','android/TlsServer.java','tests/Server.java'],check=True)
     hotspot=os.getenv("HOTSPOT")=="1"
     proxy=None
     port=28480 if hotspot else 28481

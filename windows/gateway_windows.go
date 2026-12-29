@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/lxn/walk"
 	"golang.org/x/sys/windows"
+	"io"
 	"net"
 	"unsafe"
 )
@@ -40,7 +41,10 @@ func startHotspot(ctx context.Context, addr string) (func(), error) {
 	report("Подключение к телефону " + addr + "…")
 	discovery, id, err := phoneTLS(ctx, addr, nil)
 	if err != nil {
-		record(err.Error())
+		record("TLS " + addr + " " + err.Error())
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return nil, errors.New("TCP подключён, но связь оборвалась до проверки TLS. Проверьте журнал LAN и TLS на телефоне")
+		}
 		return nil, errors.New("Телефон недоступен. Проверьте точку доступа, VPN и запуск Bridge")
 	}
 	discovery.Close()

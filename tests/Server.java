@@ -4,9 +4,14 @@ class Server {
     public static void main(String[] args) throws Exception {
         javax.net.ssl.SSLServerSocket secure=null;
         if(args.length>0){
-            secure=(javax.net.ssl.SSLServerSocket)javax.net.ssl.SSLServerSocketFactory.getDefault()
-                .createServerSocket(28485,16,InetAddress.getByName("127.0.0.1"));
-            secure.setEnabledProtocols(new String[]{"TLSv1.3"});
+            java.security.KeyStore keys=java.security.KeyStore.getInstance("PKCS12");
+            char[] password=System.getProperty("javax.net.ssl.keyStorePassword").toCharArray();
+            try(java.io.InputStream in=new java.io.FileInputStream(System.getProperty("javax.net.ssl.keyStore"))){
+                keys.load(in,password);
+            }
+            secure=usb.bridge.TlsServer.create((java.security.PrivateKey)keys.getKey("test",password),
+                (java.security.cert.X509Certificate)keys.getCertificate("test"));
+            secure.bind(new InetSocketAddress("127.0.0.1",28485));
         }
         new Relay("12345678",new Relay.Route(){
             public byte[] dns(byte[] q) {

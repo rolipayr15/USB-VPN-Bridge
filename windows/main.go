@@ -52,7 +52,7 @@ func adb(args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 8.")
+var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 9.")
 
 func probe(code string, requireDNS bool) error {
 	c, e := net.DialTimeout("tcp4", "127.0.0.1:28480", 2*time.Second)
@@ -250,7 +250,7 @@ func toggle() {
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 8", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 9", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{
