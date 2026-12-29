@@ -31,7 +31,7 @@ public class Main extends Activity {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(26),dp(68),dp(26),dp(60));
         scroll.addView(box); setContentView(scroll);
-        line("USB Bridge • Beta 9",27,0xffffffff);
+        line("USB Bridge • Beta 10",27,0xffffffff);
         hotspot=new CheckBox(this);
         hotspot.setText("Точка доступа без ADB");
         hotspot.setChecked(Bridge.relay==null || Bridge.direct);

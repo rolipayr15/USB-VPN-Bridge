@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    tags: ['v1.1.0-beta.9']
+    tags: ['v1.1.0-beta.10']
 permissions:
   contents: read
 jobs:
@@ -32,10 +32,10 @@ jobs:
           go -C windows test -timeout 30s transport.go transport_test.go
           GOOS=windows go -C windows vet ./...
           bash build-windows.sh
-          export PACKAGE_NOTES=release/beta9.md
+          export PACKAGE_NOTES=release/beta10.md
           bash release/package.sh windows-arm64
           bash release/package.sh windows-386
-          cp release/beta9.md dist/notes.md
+          cp release/beta10.md dist/notes.md
           cd dist
           sha256sum USB-Bridge.apk USB-Bridge-*.zip > SHA256SUMS
       - uses: actions/upload-artifact@v6
@@ -48,7 +48,7 @@ jobs:
             dist/SHA256SUMS
   publish:
     needs: build
-    if: github.ref == 'refs/tags/v1.1.0-beta.9'
+    if: github.ref == 'refs/tags/v1.1.0-beta.10'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -61,4 +61,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum -c SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title 'USB Bridge 1.1 Beta 9 • Hotspot' --notes-file notes.md USB-Bridge.apk USB-Bridge-*.zip SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title 'USB Bridge 1.1 Beta 10 • Hotspot' --notes-file notes.md USB-Bridge.apk USB-Bridge-*.zip SHA256SUMS

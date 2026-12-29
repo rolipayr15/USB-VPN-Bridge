@@ -31,6 +31,9 @@ with tempfile.TemporaryDirectory() as t:
             line=proxy.stdout.readline().strip()
             assert line=='ready',line+proxy.stdout.read()
         assert server.poll() is None and client.poll() is None
+        if not hotspot or os.getenv("PEERS"):
+            from peers import load_test
+            load_test(port,int(os.getenv("PEERS","144")))
         with socket.create_connection(('127.0.0.1',port),3) as c:
             c.sendall(b'\x05\x01\x02')
             assert c.recv(2)==b'\x05\x02'
@@ -55,8 +58,9 @@ with tempfile.TemporaryDirectory() as t:
                 threading.Thread(target=echo,args=(s,),daemon=True).start()
                 c.settimeout(4)
                 c.connect(('127.0.0.1',28482))
-                c.send(b'test')
-                assert c.recv(100)==b'test'
+                payload = b'd1:ad2:id20:abcdefghij0123456789e1:q4:ping1:t2:aa1:y1:qe' if kind==2 else b'test'
+                c.sendall(payload)
+                assert c.recv(100)==payload
                 print(kind.name,'OK')
         cert,key=t+'/cert.pem',t+'/key.pem'
         subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes',

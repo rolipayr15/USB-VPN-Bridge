@@ -22,6 +22,10 @@ public final class Relay implements Closeable {
     }
     private final Set<Closeable> open = ConcurrentHashMap.newKeySet();
     private final Semaphore slots = new Semaphore(160);
+    // Keep capacity for authentication, heartbeat and DNS during peer bursts.
+    private final Semaphore data = new Semaphore(144);
+    private final Semaphore pendingOther = new Semaphore(40);
+    private final Semaphore pendingWeb = new Semaphore(8);
     private final String pin;
     public final AtomicLong up = new AtomicLong(), down = new AtomicLong();
     public interface Route {
@@ -128,11 +132,6 @@ public final class Relay implements Closeable {
         String address = host(in,false);
         int port = in.readUnsignedShort();
         byte[] reply = {5,0,0,1,0,0,0,0,0,0};
-        if(address.equals("sp.v2.udp-over-tcp.arpa")) {
-            out.write(reply);
-            udp(s,in,new DataOutputStream(new BufferedOutputStream(out,4096)));
-            return;
-        }
         // Reserved TEST-NET marker, handled here without an external connection.
         if(address.equals("192.0.2.53") && port==53) {
             out.write(reply);
@@ -155,20 +154,49 @@ public final class Relay implements Closeable {
                 Journal.add("DNS Android rcode="+(answer[3]&15)+" bytes="+answer.length+" time="+(System.nanoTime()-start)/1000000+"ms");
             }
         }
+        if(!data.tryAcquire()){
+            Journal.add("BUSY data 144");
+            reply[1]=1; out.write(reply); return;
+        }
+        try {
+            transfer(s,in,out,address,port,reply);
+        } finally { data.release(); }
+    }
+    private void transfer(Socket s, DataInputStream in, DataOutputStream out,
+                          String address,int port,byte[] reply) throws IOException {
+        if(address.equals("sp.v2.udp-over-tcp.arpa")) {
+            out.write(reply);
+            udp(s,in,new DataOutputStream(new BufferedOutputStream(out,4096)));
+            return;
+        }
         Socket remote = new Socket();
         track(remote);
         try(Socket r = remote) {
             String id="#"+s.getPort()+" TCP ";
             long start=System.nanoTime();
             Journal.add(id+address+":"+port);
+            boolean web=port==80 || port==443;
+            Semaphore pending=pendingOther;
+            if(web && pendingWeb.tryAcquire()) pending=pendingWeb;
+            else if(!pendingOther.tryAcquire()){
+                Journal.add(web ? "BUSY connecting 48" : "BUSY connecting other 40");
+                reply[1]=1; out.write(reply); return;
+            }
             try {
                 route.bind(r);
                 InetAddress ip=route.resolve(address);
                 Journal.add(id+"resolved "+ip.getHostAddress());
-                r.connect(new InetSocketAddress(ip,port),12000);
+                r.connect(new InetSocketAddress(ip,port),web ? 12000 : 6000);
                 Journal.add(id+"connected "+(System.nanoTime()-start)/1000000+"ms local="+r.getLocalAddress());
             }
-            catch(IOException e) { Journal.add(id+e); reply[1]=5; out.write(reply); return; }
+            catch(IOException e) {
+                Journal.add(id+e);
+                reply[1]=(byte)(e instanceof SocketTimeoutException ? 6 :
+                    e instanceof NoRouteToHostException ? 3 :
+                    e instanceof UnknownHostException ? 4 :
+                    e instanceof ConnectException ? 5 : 1);
+                out.write(reply); return;
+            } finally { pending.release(); }
             out.write(reply);
             s.setSoTimeout(0);
             r.setTcpNoDelay(true);
