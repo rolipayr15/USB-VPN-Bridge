@@ -1,0 +1,32 @@
+name: Android USB Lite
+on:
+  push:
+    tags: ['v1.1.0-usb6.2']
+permissions:
+  contents: write
+jobs:
+  lite:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout release tag
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build and verify Android 6 package
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-23" "platforms;android-35" "build-tools;35.0.0"
+          export API23_JAR="$ANDROID_HOME/platforms/android-23/android.jar"
+          export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          bash build-usb6.sh
+          cd dist
+          sha256sum USB-Bridge-Lite-Android6.apk > SHA256SUMS
+      - name: Publish separate Lite beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false --title 'USB Bridge Lite • Android 6.0+ (USB only)' --notes-file release/usb6.md dist/USB-Bridge-Lite-Android6.apk dist/SHA256SUMS
