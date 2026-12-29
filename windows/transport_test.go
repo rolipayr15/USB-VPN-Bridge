@@ -43,7 +43,7 @@ func TestConfigurations(t *testing.T) {
 	for _, wifi := range []string{"", "10.0.0.2:37001"} {
 		for _, dns := range []bool{false, true} {
 			for _, system := range []bool{false, true} {
-				cfg, e := makeConfig("00112233", wifi, dns, system)
+				cfg, e := makeConfig("00112233", wifi, dns, system, wifi != "")
 				if e != nil || strings.Contains(cfg, "10.0.0.2/32") != (wifi != "") || strings.Contains(cfg, "192.0.2.53") != dns || strings.Contains(cfg, `"stack":"system"`) != system || !strings.Contains(cfg, "00112233") {
 					t.Fatal(e, cfg)
 				}

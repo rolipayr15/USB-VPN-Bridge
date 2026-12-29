@@ -37,7 +37,7 @@ final class Hotspot {
         context=TlsServer.context(key,cert);
         SSLServerSocket socket=TlsServer.create(context);
         socket.setReuseAddress(true);
-        if(!reverse) socket.bind(new InetSocketAddress("0.0.0.0",28482));
+        if(!reverse) socket.bind(new InetSocketAddress("0.0.0.0",28482),128);
         return socket;
     }
 }

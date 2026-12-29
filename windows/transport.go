@@ -49,7 +49,7 @@ func selectDevice(run adbRunner, wifi string) (string, error) {
 	return wifi, nil
 }
 
-func makeConfig(code, wifi string, androidDNS, system bool) (string, error) {
+func makeConfig(code, wifi string, androidDNS, system, direct bool) (string, error) {
 	var settings map[string]any
 	if err := json.Unmarshal([]byte(config), &settings); err != nil {
 		return "", err
@@ -66,9 +66,26 @@ func makeConfig(code, wifi string, androidDNS, system bool) (string, error) {
 		tun["route_exclude_address"] = []string{netip.MustParseAddrPort(addr).Addr().String() + "/32"}
 	}
 	if !androidDNS {
-		settings["dns"].(map[string]any)["servers"] = []json.RawMessage{cloudflare}
+		var doh map[string]any
+		if err := json.Unmarshal(cloudflare, &doh); err != nil {
+			return "", err
+		}
+		settings["dns"].(map[string]any)["servers"] = []any{doh}
 	}
 	settings["outbounds"].([]any)[0].(map[string]any)["password"] = code
+	if direct {
+		out := settings["outbounds"].([]any)
+		fast := map[string]any{}
+		for k, v := range out[0].(map[string]any) {
+			fast[k] = v
+		}
+		fast["tag"] = "priority"
+		fast["server_port"] = 28479
+		settings["outbounds"] = append(out, fast)
+		route := settings["route"].(map[string]any)
+		route["rules"] = append(route["rules"].([]any), map[string]any{"port": []int{80, 443}, "action": "route", "outbound": "priority"})
+		settings["dns"].(map[string]any)["servers"].([]any)[0].(map[string]any)["detour"] = "priority"
+	}
 	data, e := json.Marshal(settings)
 	return string(data), e
 }

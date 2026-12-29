@@ -8,16 +8,30 @@ def load_test(port, count=224):
         listener.listen(256)
         listener.settimeout(5)
         request = bytes.fromhex('050100017f000001') + listener.getsockname()[1].to_bytes(2,'big')
-        def login():
-            c = stack.enter_context(socket.create_connection(('127.0.0.1',port),5))
+        def login(wait=True, target_port=port):
+            c = stack.enter_context(socket.create_connection(('127.0.0.1',target_port),10))
             c.sendall(b'\x05\x01\x02\x01\x03usb\x0812345678')
             stream = stack.enter_context(c.makefile('rb'))
-            assert stream.read(4)==bytes.fromhex('05020100')
+            if wait: assert stream.read(4)==bytes.fromhex('05020100')
             return c, stream
         import time
         with ExitStack() as burst:
             slow = bytes.fromhex('0501000309') + b'slow.test' + request[-2:]
-            pending = [login() for _ in range(140)]
+            if port==28480:
+                check, reply=login(True,28479)
+                check.sendall(b'V')
+                assert reply.read(1)==b'V'
+            pending = [login(False) for _ in range(140)]
+            if port==28480:
+                check.settimeout(3)
+                check.sendall(b'V')
+                assert reply.read(1)==b'V'
+                priority, cap=login(True,28479)
+                priority.sendall(b'U')
+                assert cap.read(8)==b'USB-DNS1'
+                print("Persistent heartbeat and priority during TLS burst OK")
+            for _,stream in pending:
+                assert stream.read(4)==bytes.fromhex("05020100")
             for sock, _ in pending:
                 sock.sendall(slow)
             for sock, file in pending:

@@ -47,6 +47,9 @@ func startHotspot(ctx context.Context, addr string) (func(), error) {
 		}
 		return nil, err
 	}
+	ip := discovery.LocalAddr().(*net.TCPAddr).IP
+	ctx = context.WithValue(ctx, localKey{}, ip)
+	record("LAN IPv4 ПК " + ip.String())
 	discovery.Close()
 	answer := make(chan bool, 1)
 	window.Synchronize(func() {
@@ -64,7 +67,7 @@ func startHotspot(ctx context.Context, addr string) (func(), error) {
 			return nil, errors.New("Подключение отменено")
 		}
 	}
-	return forwardTLS(ctx, addr, id)
+	return forwardTLS(ctx, addr, id, record)
 }
 
 func wifiPC(addr string) (string, error) {

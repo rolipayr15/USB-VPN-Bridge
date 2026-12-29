@@ -39,11 +39,18 @@ func TestJavaProxy(t *testing.T) {
 		c.Close()
 		t.Fatal("accepted different fingerprint")
 	}
-	stop, e := forwardTLS(ctx, addr, id)
+	stop, e := forwardTLS(ctx, addr, id, func(s string) { t.Log(s) })
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer stop()
+	var h heartbeat
+	defer h.close()
+	for i := 0; i < 3; i++ {
+		if err := h.ping("12345678"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fmt.Println("ready")
 	time.Sleep(time.Minute)
 }

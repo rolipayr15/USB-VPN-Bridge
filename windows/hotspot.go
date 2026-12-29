@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+type localKey struct{}
+type cacheKey struct{}
 type certID [sha256.Size]byte
 
 func (id certID) display() string {
@@ -34,6 +36,9 @@ func phoneTLS(ctx context.Context, addr string, expected *certID) (net.Conn, cer
 			}
 			return nil
 		},
+	}
+	if expected != nil {
+		cfg.ClientSessionCache, _ = ctx.Value(cacheKey{}).(tls.ClientSessionCache)
 	}
 	var raw net.Conn
 	if incoming, ok := ctx.Value(reverseKey{}).(chan net.Conn); ok {
@@ -61,7 +66,11 @@ func phoneTLS(ctx context.Context, addr string, expected *certID) (net.Conn, cer
 		raw.SetWriteDeadline(time.Time{})
 	} else {
 		var e error
-		raw, e = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp4", addr)
+		dial := &net.Dialer{Timeout: 5 * time.Second}
+		if ip, ok := ctx.Value(localKey{}).(net.IP); ok {
+			dial.LocalAddr = &net.TCPAddr{IP: ip}
+		}
+		raw, e = dial.DialContext(ctx, "tcp4", addr)
 		if e != nil {
 			return nil, actual, fmt.Errorf("TCP до телефона не установлен. Попробуйте обратный Wi-Fi (%w)", e)
 		}
@@ -76,30 +85,61 @@ func phoneTLS(ctx context.Context, addr string, expected *certID) (net.Conn, cer
 	return c, actual, nil
 }
 
-func forwardTLS(ctx context.Context, addr string, id certID) (func(), error) {
-	l, e := net.Listen("tcp4", "127.0.0.1:28480")
+// Separate listeners reserve handshake capacity before the phone sees SOCKS.
+func forwardTLS(ctx context.Context, addr string, id certID, log func(string)) (func(), error) {
+	regular, e := net.Listen("tcp4", "127.0.0.1:28480")
 	if e != nil {
 		return nil, e
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	go func() {
+	priority, e := net.Listen("tcp4", "127.0.0.1:28479")
+	if e != nil {
+		regular.Close()
+		return nil, e
+	}
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, cacheKey{}, tls.NewLRUClientSessionCache(8)))
+	serve := func(l net.Listener, n int) {
+		gate := make(chan struct{}, n)
+		queue := make(chan struct{}, 256)
 		for {
 			local, err := l.Accept()
 			if err != nil {
 				return
 			}
+			select {
+			case queue <- struct{}{}:
+			default:
+				log("Wi-Fi лимит очереди 256 " + l.Addr().String())
+				local.Close()
+				continue
+			}
 			go func() {
 				defer local.Close()
-				remote, _, err := phoneTLS(ctx, addr, &id)
+				stop := context.AfterFunc(ctx, func() { local.Close() })
+				defer stop()
+				dialCtx, end := context.WithTimeout(ctx, 10*time.Second)
+				select {
+				case gate <- struct{}{}:
+				case <-dialCtx.Done():
+					<-queue
+					end()
+					log("Wi-Fi очередь TLS заполнена")
+					return
+				}
+				remote, _, err := phoneTLS(dialCtx, addr, &id)
+				end()
+				<-gate
+				<-queue
 				if err != nil {
+					if ctx.Err() == nil {
+						log("Wi-Fi " + l.Addr().String() + " " + err.Error())
+					}
 					return
 				}
 				defer remote.Close()
-				stop := context.AfterFunc(ctx, func() { local.Close(); remote.Close() })
-				defer stop()
+				closeRemote := context.AfterFunc(ctx, func() { remote.Close() })
+				defer closeRemote()
 				go func() {
-					_, err := io.Copy(remote, local)
-					if err != nil {
+					if _, err := io.Copy(remote, local); err != nil {
 						remote.Close()
 						return
 					}
@@ -108,8 +148,56 @@ func forwardTLS(ctx context.Context, addr string, id certID) (func(), error) {
 				io.Copy(local, remote)
 			}()
 		}
+	}
+	go serve(regular, 6)
+	go serve(priority, 3)
+	return func() { cancel(); regular.Close(); priority.Close() }, nil
+}
+
+// Keep a single authenticated control socket alive across traffic bursts.
+type heartbeat struct{ conn net.Conn }
+
+func (h *heartbeat) close() {
+	if h.conn != nil {
+		h.conn.Close()
+		h.conn = nil
+	}
+}
+func (h *heartbeat) ping(code string) (err error) {
+	defer func() {
+		if err != nil {
+			h.close()
+		}
 	}()
-	return func() { cancel(); l.Close() }, nil
+	if h.conn == nil {
+		h.conn, err = net.DialTimeout("tcp4", "127.0.0.1:28479", 2*time.Second)
+		if err != nil {
+			return err
+		}
+		h.conn.SetDeadline(time.Now().Add(10 * time.Second))
+		if _, err = io.WriteString(h.conn, "\x05\x01\x02\x01\x03usb\x08"+code); err != nil {
+			return err
+		}
+		var auth [4]byte
+		if _, err = io.ReadFull(h.conn, auth[:]); err != nil {
+			return err
+		}
+		if auth != [4]byte{5, 2, 1, 0} {
+			return errors.New("Wi-Fi auth failed")
+		}
+	}
+	h.conn.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, err = h.conn.Write([]byte{0x56}); err != nil {
+		return err
+	}
+	var b [1]byte
+	if _, err = io.ReadFull(h.conn, b[:]); err != nil {
+		return err
+	}
+	if b[0] != 0x56 {
+		return errors.New("Wi-Fi heartbeat protocol")
+	}
+	return nil
 }
 
 type reverseKey struct{}

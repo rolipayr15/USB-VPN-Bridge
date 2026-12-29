@@ -154,6 +154,11 @@ public final class Relay implements Closeable {
         int version=in.read();
         if(version==-1) return; // Windows heartbeat
         // Authenticated capability query. Older relays close on this byte.
+        if(version==0x56 && direct){
+            s.setSoTimeout(30000);
+            do {out.writeByte(0x56);} while(in.read()==0x56);
+            return;
+        }
         if(version==0x55) {
             out.writeBytes("USB-DNS1");
             Journal.add("USB-DNS1: поддержка DNS подтверждена");
