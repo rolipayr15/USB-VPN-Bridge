@@ -39,7 +39,7 @@ func TestJavaProxy(t *testing.T) {
 		c.Close()
 		t.Fatal("accepted different fingerprint")
 	}
-	stop, e := forwardTLS(ctx, addr, id, func(s string) { t.Log(s) })
+	stop, e := forwardTLS(ctx, addr, id, "12345678", func(s string) { t.Log(s) })
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -50,6 +50,26 @@ func TestJavaProxy(t *testing.T) {
 		if err := h.ping("12345678"); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Tear down one transport while the priority heartbeat remains live.
+	var testSlot poolSlot
+	first, e := testSlot.get(ctx, addr, id, "12345678")
+	if e != nil {
+		t.Fatal(e)
+	}
+	first.Close()
+	select {
+	case <-first.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("lane stuck")
+	}
+	second, e := testSlot.get(ctx, addr, id, "12345678")
+	if e != nil || second == nil || second == first {
+		t.Fatal("reopen", e)
+	}
+	defer second.Close()
+	if e = h.ping("12345678"); e != nil {
+		t.Fatal(e)
 	}
 	fmt.Println("ready")
 	time.Sleep(time.Minute)

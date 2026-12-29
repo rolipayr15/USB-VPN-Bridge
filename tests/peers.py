@@ -68,6 +68,11 @@ def load_test(port, count=224):
         extra, response = login()
         extra.sendall(request)
         assert response.read(10)[1]==1
+        reserved, response = login(True,28479 if port==28480 else port)
+        reserved.sendall(bytes([5,1,0,3,len(name)]) + name + bytes(2))
+        assert response.read(10)[1]==0
+        reserved.sendall(bytes([0,1])+ipv4[1:])
+        print("Reserved UDP accepted at full capacity")
         import os
         if os.getenv("OVERLOAD")=="1":
             from concurrent.futures import ThreadPoolExecutor
@@ -76,7 +81,7 @@ def load_test(port, count=224):
                     client.sendall(b'\x05\x01\x02\x01\x03usb\x0812345678'+request)
                     with client.makefile('rb') as inp:
                         assert inp.read(14)==bytes.fromhex("0502010005010001000000000000")
-            with ThreadPoolExecutor(16) as pool:
+            with ThreadPoolExecutor(12) as pool:
                 list(pool.map(excess,range(1000)))
             print("1000 excess requests rejected cleanly")
         heartbeat, control = login()

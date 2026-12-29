@@ -43,7 +43,7 @@ public class Bridge extends Service {
             if(caps==null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
                 throw new IllegalStateException("Нет VPN");
             LinkProperties props=cm.getLinkProperties(network);
-            Journal.add("Beta 12 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
+            Journal.add("Beta 13 VPN net="+network+(props==null?"":" iface="+props.getInterfaceName()+" DNS="+props.getDnsServers()+" MTU="+props.getMtu()));
             final Network vpnNet=network;
             direct=intent!=null && intent.getBooleanExtra("hotspot",false);
             String ip=direct?intent.getStringExtra("pc"):null;

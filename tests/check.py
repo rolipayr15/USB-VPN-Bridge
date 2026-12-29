@@ -1,7 +1,7 @@
 import ssl
 import json, socket, subprocess, threading, time, tempfile, pathlib, os
 with tempfile.TemporaryDirectory() as t:
-    subprocess.run(['javac','-d',t,'android/Journal.java','android/Relay.java','android/TlsServer.java','tests/Server.java'],check=True)
+    subprocess.run(['javac','-d',t,'android/Journal.java','android/Relay.java','android/Mux.java','android/TlsServer.java','tests/Server.java'],check=True)
     hotspot=os.getenv("HOTSPOT")=="1"
     proxy=None
     port=28480 if hotspot else 28481
@@ -13,7 +13,7 @@ with tempfile.TemporaryDirectory() as t:
     config.write_text(json.dumps(p))
     if hotspot:
         subprocess.run(['keytool','-genkeypair','-alias','test','-keyalg','EC','-keystore',t+'/test.p12','-storepass','testing','-dname','CN=Bridge'],check=True)
-        subprocess.run(['go','test','-c','-o',t+'/proxy','hotspot.go','hotspot_test.go'],cwd='windows',check=True)
+        subprocess.run(['go','test','-c','-o',t+'/proxy','hotspot.go','mux.go','hotspot_test.go'],cwd='windows',check=True)
         server=subprocess.Popen(['java','-Djavax.net.ssl.keyStore='+t+'/test.p12','-Djavax.net.ssl.keyStorePassword=testing','-cp',t,'Server','tls'])
     else:
         server=subprocess.Popen(['java','-cp',t,'Server'])
@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory() as t:
             line=proxy.stdout.readline().strip()
             assert line=='ready',line+proxy.stdout.read()
         assert server.poll() is None and client.poll() is None
+        from speed import speed
+        speed(port)
         from peers import load_test
         load_test(port,int(os.getenv("PEERS","224")))
         with socket.create_connection(('127.0.0.1',port),3) as c:

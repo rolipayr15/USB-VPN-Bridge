@@ -52,7 +52,7 @@ func adb(args ...string) (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 12.")
+var errDNSCapability = fmt.Errorf("Android не подтвердил USB-DNS1. Установите APK Beta 13.")
 
 func probe(code string, requireDNS bool) error {
 	c, e := net.DialTimeout("tcp4", "127.0.0.1:28480", 2*time.Second)
@@ -131,7 +131,7 @@ func session(ctx context.Context, code, wifi string, androidDNS, system, direct,
 			defer stop()
 			report("Ожидаю телефон на " + local + ":28486")
 		}
-		closeTunnel, err := startHotspot(ctx, wifi)
+		closeTunnel, err := startHotspot(ctx, wifi, code)
 		if err != nil {
 			report(err.Error())
 			return
@@ -175,7 +175,7 @@ func session(ctx context.Context, code, wifi string, androidDNS, system, direct,
 		check = func() error { return h.ping(code) }
 		if err := check(); err != nil {
 			record(err.Error())
-			report("Нет контрольного канала. Проверьте APK Beta 12 и Wi-Fi")
+			report("Нет контрольного канала. Проверьте APK Beta 13 и Wi-Fi")
 			return
 		}
 	}
@@ -277,7 +277,7 @@ func toggle() {
 func main() {
 	exe, _ := os.Executable()
 	root = filepath.Dir(exe)
-	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 12", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
+	err := (MainWindow{AssignTo: &window, Title: "USB Bridge • Beta 13", MinSize: Size{Width: 510, Height: 430}, Size: Size{Width: 640, Height: 490},
 		Font:   Font{Family: "Segoe UI", PointSize: 11},
 		Layout: VBox{Margins: Margins{Left: 24, Top: 22, Right: 24, Bottom: 22}, Spacing: 12},
 		Children: []Widget{

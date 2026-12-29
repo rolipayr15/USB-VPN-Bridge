@@ -37,7 +37,7 @@ func gateway() (string, error) {
 	return "", errors.New("Подключитесь к точке доступа или введите IP шлюза в настройках")
 }
 
-func startHotspot(ctx context.Context, addr string) (func(), error) {
+func startHotspot(ctx context.Context, addr, code string) (func(), error) {
 	report("Подключение к телефону " + addr + "…")
 	discovery, id, err := phoneTLS(ctx, addr, nil)
 	if err != nil {
@@ -67,7 +67,7 @@ func startHotspot(ctx context.Context, addr string) (func(), error) {
 			return nil, errors.New("Подключение отменено")
 		}
 	}
-	return forwardTLS(ctx, addr, id, record)
+	return forwardTLS(ctx, addr, id, code, record)
 }
 
 func wifiPC(addr string) (string, error) {

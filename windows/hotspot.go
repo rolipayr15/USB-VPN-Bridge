@@ -86,7 +86,7 @@ func phoneTLS(ctx context.Context, addr string, expected *certID) (net.Conn, cer
 }
 
 // Separate listeners reserve handshake capacity before the phone sees SOCKS.
-func forwardTLS(ctx context.Context, addr string, id certID, log func(string)) (func(), error) {
+func forwardTLS(ctx context.Context, addr string, id certID, code string, log func(string)) (func(), error) {
 	regular, e := net.Listen("tcp4", "127.0.0.1:28480")
 	if e != nil {
 		return nil, e
@@ -97,60 +97,38 @@ func forwardTLS(ctx context.Context, addr string, id certID, log func(string)) (
 		return nil, e
 	}
 	ctx, cancel := context.WithCancel(context.WithValue(ctx, cacheKey{}, tls.NewLRUClientSessionCache(8)))
-	serve := func(l net.Listener, n int) {
-		gate := make(chan struct{}, n)
-		queue := make(chan struct{}, 256)
+	serve := func(l net.Listener, n, limit int) {
+		lanes := make([]poolSlot, n)
+		active := make(chan struct{}, limit)
+		i := 0
 		for {
-			local, err := l.Accept()
-			if err != nil {
+			c, e := l.Accept()
+			if e != nil {
 				return
 			}
 			select {
-			case queue <- struct{}{}:
+			case active <- struct{}{}:
 			default:
-				log("Wi-Fi лимит очереди 256 " + l.Addr().String())
-				local.Close()
+				c.Close()
 				continue
 			}
+			slot := &lanes[i%n]
+			i++
 			go func() {
-				defer local.Close()
-				stop := context.AfterFunc(ctx, func() { local.Close() })
-				defer stop()
-				dialCtx, end := context.WithTimeout(ctx, 10*time.Second)
-				select {
-				case gate <- struct{}{}:
-				case <-dialCtx.Done():
-					<-queue
-					end()
-					log("Wi-Fi очередь TLS заполнена")
-					return
+				defer func() { <-active }()
+				defer c.Close()
+				lane, e := slot.get(ctx, addr, id, code)
+				if e != nil && ctx.Err() == nil {
+					log(e.Error())
 				}
-				remote, _, err := phoneTLS(dialCtx, addr, &id)
-				end()
-				<-gate
-				<-queue
-				if err != nil {
-					if ctx.Err() == nil {
-						log("Wi-Fi " + l.Addr().String() + " " + err.Error())
-					}
-					return
+				if lane != nil {
+					lane.relay(c)
 				}
-				defer remote.Close()
-				closeRemote := context.AfterFunc(ctx, func() { remote.Close() })
-				defer closeRemote()
-				go func() {
-					if _, err := io.Copy(remote, local); err != nil {
-						remote.Close()
-						return
-					}
-					remote.(*tls.Conn).CloseWrite()
-				}()
-				io.Copy(local, remote)
 			}()
 		}
 	}
-	go serve(regular, 6)
-	go serve(priority, 3)
+	go serve(regular, 4, 240)
+	go serve(priority, 2, 64)
 	return func() { cancel(); regular.Close(); priority.Close() }, nil
 }
 

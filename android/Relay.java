@@ -23,6 +23,7 @@ public final class Relay implements Closeable {
     private final Set<Closeable> open = ConcurrentHashMap.newKeySet();
     private final Semaphore slots = new Semaphore(256);
     // Keep capacity for authentication, heartbeat and DNS during peer bursts.
+    private final Semaphore reserve=new Semaphore(12);
     private final Semaphore data = new Semaphore(224);
     private final Semaphore pendingOther = new Semaphore(144,true);
     private final Semaphore pendingWeb = new Semaphore(8);
@@ -82,12 +83,14 @@ public final class Relay implements Closeable {
         }).start();
     }
     private void listen() {
-        try {
-            while (true) {
-                Socket s = server.accept();
-                dispatch(s);
+        while(running()){
+            try {dispatch(server.accept());}
+            catch(IOException e){
+                if(!running()) return;
+                Journal.add("accept "+e);
+                try {Thread.sleep(200);} catch(InterruptedException stop){return;}
             }
-        } catch (IOException e) { if(!server.isClosed()) Journal.add("accept "+e); close(); }
+        }
     }
     private void dispatch(Socket s) throws IOException {
         if(direct) Journal.add("#"+s.getPort()+" LAN "+s.getInetAddress()+" -> "+s.getLocalAddress());
@@ -96,6 +99,9 @@ public final class Relay implements Closeable {
             Journal.add("#"+s.getPort()+" LAN rejected "+(blocked()?"PIN cooldown":"address"));
             s.close(); return;
         }
+        worker(s);
+    }
+    void worker(Socket s) throws IOException {
         if (!slots.tryAcquire()) { Journal.add("LIMIT 256"); s.close(); return; }
         track(s);
         new Thread(() -> {
@@ -127,7 +133,7 @@ public final class Relay implements Closeable {
     private void handle(Socket s) throws IOException {
         s.setSoTimeout(8000);
         s.setTcpNoDelay(true);
-        if(direct){
+        if(direct && !(s instanceof Mux.Stream)){
             javax.net.ssl.SSLSocket tls=(javax.net.ssl.SSLSocket)s;
             try {
                 tls.startHandshake();
@@ -154,6 +160,11 @@ public final class Relay implements Closeable {
         int version=in.read();
         if(version==-1) return; // Windows heartbeat
         // Authenticated capability query. Older relays close on this byte.
+        if(version==0x57 && direct && s instanceof javax.net.ssl.SSLSocket){
+            out.writeByte(0x57);
+            new Mux(s,out).run(in,this);
+            return;
+        }
         if(version==0x56 && direct){
             s.setSoTimeout(30000);
             do {out.writeByte(0x56);} while(in.read()==0x56);
@@ -190,13 +201,16 @@ public final class Relay implements Closeable {
                 Journal.add("DNS Android rcode="+(answer[3]&15)+" bytes="+answer.length+" time="+(System.nanoTime()-start)/1000000+"ms");
             }
         }
-        if(!data.tryAcquire()){
+        Semaphore capacity=data;
+        if((port==80 || port==443 || address.equals("sp.v2.udp-over-tcp.arpa")) && reserve.tryAcquire())
+            capacity=reserve;
+        else if(!data.tryAcquire()){
             Journal.add("BUSY data 224");
             reply[1]=1; out.write(reply); return;
         }
         try {
             transfer(s,in,out,address,port,reply);
-        } finally { data.release(); }
+        } finally { capacity.release(); }
     }
     private boolean waitForDial() throws IOException {
         try {return pendingOther.tryAcquire(1500,TimeUnit.MILLISECONDS);}
@@ -212,6 +226,10 @@ public final class Relay implements Closeable {
         Socket remote = new Socket();
         track(remote);
         try(Socket r = remote) {
+            if(s instanceof Mux.Stream){
+                ((Mux.Stream)s).target=r;
+                if(s.isClosed()) return;
+            }
             String id="#"+s.getPort()+" TCP ";
             long start=System.nanoTime();
             Journal.add(id+address+":"+port);
@@ -244,13 +262,15 @@ public final class Relay implements Closeable {
             Thread reader = new Thread(() -> copy(response,s,down,r,id+"down"));
             reader.start();
             copy(in,r,up,s,id+"up");
-            try { reader.join(); } catch(InterruptedException e) { Thread.currentThread().interrupt(); }
+            try { reader.join(60000); } catch(InterruptedException e) { Thread.currentThread().interrupt(); }
         } finally { open.remove(remote); }
     }
+    // Leave room for the six-byte MUX header in one TLS record.
+    private static int socketBuffer(Socket to){return to instanceof Mux.Stream ? Mux.MAX : 32768;}
     private static void copy(InputStream from, Socket to, AtomicLong count, Socket source,String label) {
         long bytes=0;
         try {
-            byte[] buf = new byte[32768];
+            byte[] buf = new byte[socketBuffer(to)];
             OutputStream out = to.getOutputStream();
             for(int n;(n=from.read(buf))!=-1;) {
                 if(bytes==0 && n>=5 && label.endsWith("down") && source.getPort()==443) {
